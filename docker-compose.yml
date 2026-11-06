@@ -75,6 +75,7 @@ services:
   # this block for a model you always want hot (e.g. a fast chat fallback).
   llama-server:
     image: ${REGISTRY:-ghcr.io}/${IMAGE_NAMESPACE:-${GH_USER}}/llama-cpp-spark:latest
+    
     container_name: llama.cpp
     restart: unless-stopped
     ipc: host                          # Required for shared memory with GPU driver
@@ -323,9 +324,10 @@ services:
   # Single authenticated OpenAI-compatible endpoint (:4000) in front of all
   # inference services. Credentials are read only from the ignored .env file.
   litellm:
-    # Default image: the locally built verified image (local/workbench/litellm-spark:1.106.6-verified). LITELLM_IMAGE overrides it.
-    # Rebuild: docker build -f LiteLLM/litellm.Dockerfile -t local/workbench/litellm-spark:1.106.6-verified LiteLLM/
-    image: ${LITELLM_IMAGE:-local/workbench/litellm-spark:1.106.6-verified}
+   # image: docker.litellm.ai/berriai/litellm:latest
+   # image: ${LITELLM_IMAGE:-${REGISTRY:-ghcr.io}/${IMAGE_NAMESPACE:-${GH_USER}}/litellm-spark:${LITELLM_IMAGE_TAG:-headroom-canary}}
+    image: local/workbench/litellm-spark:1.108.0
+
     container_name: litellm
     restart: unless-stopped
     mem_limit: 2g

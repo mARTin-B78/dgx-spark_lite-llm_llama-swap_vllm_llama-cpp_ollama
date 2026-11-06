@@ -10,11 +10,67 @@ from fastapi import HTTPException
 from priority_hook import CustomLogger, body_priority
 
 logger = logging.getLogger("gpu_priority_hook")
-_STT = {"transcription", "atranscription", "audio_transcription"}
-_TTS = {"speech", "aspeech", "text_to_speech"}
 _request = ContextVar("gpu_admission_request", default=None)
 _gate = None
 _INFERENCE = {"completion", "acompletion", "text_completion", "atext_completion", "embedding", "aembedding", "speech", "aspeech", "transcription", "atranscription", "image_generation", "aimage_generation", "responses", "aresponses"}
+_STT = {"transcription", "atranscription", "audio_transcription"}
+_TTS = {"speech", "aspeech", "text_to_speech"}
+
+ALIAS_TO_BACKEND_MODEL = {
+    "dgx-spark-local": "openai/Huihui-Qwen3.8-27B-abliterated-FP8",
+    "default": "openai/Qwen3.8-27B-NVFP4-DFlash2",
+    "reasoning": "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+    "coding-strong": "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+    "coding-fast": "openrouter/nvidia/nemotron-3.5-lightning:free",
+    "long-context": "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+    "vision": "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+    "ocr": "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+    "local-vision": "openai/Qwen3-VL-30B-A3B-Instruct-FP8",
+    "local-uncensored": "openai/Qwen3.8-27B-Uncensored-NVFP4-DFlash2",
+    "local-coding-fast": "openai/Qwen3.8-Flash-Next-NVFP4",
+    "local-coding-strong": "openai/Qwen3.8-Flash-Next-NVFP4",
+    "local-long-context": "openai/Nemotron-3-Super-120B-A12B-NVFP4",
+    "Qwen3.5-4B-Q4_K_M-always-on": "openai/Qwen3.5-4B-Q4_K_M",
+    "auto_router1": "openai/Qwen3.5-4B-Q4_K_M",
+    "local-stt": "openai/parakeet-tdt-0.6b-v3",
+    "local-tts-Qwen3-VoiceDesign": "openai/Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign",
+    "local-tts-Qwen3-VoiceClone": "openai/Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+    "local-tts-Qwen3-Customvoice": "openai/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
+    "local-tts-Qwen3-Streaming": "openai/Qwen/Qwen3-TTS-12Hz-0.6B-Base",
+    "local-tts-streaming": "openai/Qwen/Qwen3-TTS-12Hz-0.6B-Base",
+    "tts-1": "openai/Qwen/Qwen3-TTS-12Hz-0.6B-Base",
+    "magpie-tts": "openai/magpie",
+    "local-tts": "openai/magpie",
+    "claude-code-pool": "anthropic/claude-3-7-sonnet",
+    "claude-api-backup": "openrouter/openrouter/free",
+    "ocr-background": "openai/baidu/Unlimited-OCR",
+    "tts-background": "openai/tts-1",
+    "tts-realtime": "openai/tts-1",
+    "Nemotron-3-Nano-4B-FP8": "openai/Qwen3.5-4B-Q4_K_M",
+}
+
+
+def priority_tier_name(priority: object) -> str:
+    if priority is None or not isinstance(priority, int):
+        return "P2-Normal"
+    if priority >= 90:
+        return "P0-Realtime"
+    if priority >= 70:
+        return "P1-Interactive"
+    if priority >= 50:
+        return "P2-Normal"
+    if priority >= 30:
+        return "P3-Automation"
+    return "P4-Background"
+
+
+def reject_pre_call(data: dict, status_code: int = 400, detail: str = "Request rejected"):
+    raw_model = (data.get("model") or "").strip()
+    if raw_model:
+        data.setdefault("metadata", {})["model_group"] = raw_model
+        if raw_model in ALIAS_TO_BACKEND_MODEL:
+            data["model"] = ALIAS_TO_BACKEND_MODEL[raw_model]
+    raise HTTPException(status_code, detail)
 
 
 def enabled():
@@ -108,10 +164,35 @@ class GPUAdmissionMiddleware:
 
 class GPUHook(CustomLogger):
     async def async_pre_call_hook(self, user_api_key_dict, cache, data, call_type):
+        key_metadata = getattr(user_api_key_dict, "metadata", None)
+        key_priority = key_metadata.get("priority") if isinstance(key_metadata, dict) else None
+
         state = _request.get()
         if state is not None:
-            priority = body_priority(getattr(user_api_key_dict, "metadata", None))
+            priority = body_priority(key_metadata)
             state.priority = 40 if priority is None else priority
+
+        raw_model = (data.get("model") or "").strip()
+
+        # Inject deduplicated tags
+        metadata = data.setdefault("metadata", {})
+        tags = metadata.setdefault("tags", [])
+        tier = priority_tier_name(key_priority)
+        p_tag = f"priority:{tier}"
+        if p_tag not in tags:
+            tags.append(p_tag)
+        if raw_model:
+            a_tag = f"alias:{raw_model}"
+            if a_tag not in tags:
+                tags.append(a_tag)
+
+        if raw_model:
+            if raw_model in ALIAS_TO_BACKEND_MODEL:
+                metadata["model_group"] = raw_model
+
+        if data.get("reject"):
+            reject_pre_call(data, data.get("reject_status", 400), data.get("reject_detail", "Pre-call rejection"))
+
         return data
 
     async def async_pre_call_deployment_hook(self, kwargs, call_type=None):
@@ -123,14 +204,16 @@ class GPUHook(CustomLogger):
             raise RuntimeError("Local GPU admission request context missing")
         async with state.lock:
             if state.lease is None:
-                from gpu_admission import AdmissionError, AdmissionQueueFull
+                from gpu_admission import AdmissionError, AdmissionQueueFull, AdmissionTimeout
                 started = asyncio.get_running_loop().time()
                 try:
                     state.lease = await admission().acquire(state.priority)
                 except AdmissionQueueFull:
                     raise HTTPException(429, "Local GPU admission queue full") from None
-                except AdmissionError:
-                    raise HTTPException(503, "Local GPU admission unavailable") from None
+                except AdmissionError as exc:
+                    logger.error("GPU admission failed (priority=%s): %s: %s", state.priority, type(exc).__name__, exc)
+                    detail = "timed out waiting for the GPU" if isinstance(exc, AdmissionTimeout) else "storage error"
+                    raise HTTPException(503, f"Local GPU admission unavailable ({detail})") from None
                 finally:
                     elapsed = asyncio.get_running_loop().time() - started
                     if elapsed > 1:
@@ -144,8 +227,8 @@ class GPUHook(CustomLogger):
 def install_middleware():
     if not enabled():
         return
-    if version("litellm") != "1.100.0":
-        raise RuntimeError("GPU admission requires verified LiteLLM 1.100.0")
+    if version("litellm") not in ("1.100.0", "1.106.6", "1.108.0"):
+        raise RuntimeError("GPU admission requires verified LiteLLM 1.100.0, 1.106.6 or 1.108.0")
     configured_endpoints()
     from litellm.proxy.proxy_server import app
     if app.middleware_stack is None:
@@ -161,5 +244,5 @@ proxy_handler_instance = GPUHook()
 # (idempotent; ponytail: remove once the startup-hook path is confirmed working).
 try:
     install_middleware()
-except ImportError as exc:  # proxy_server not importable yet (tests, early import)
+except (ImportError, RuntimeError) as exc:  # proxy_server not importable yet (tests, early import)
     print(f"[gpu_priority_hook] middleware install deferred: {exc}", flush=True)

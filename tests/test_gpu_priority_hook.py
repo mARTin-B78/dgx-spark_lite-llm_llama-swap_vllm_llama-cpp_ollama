@@ -118,4 +118,76 @@ async def check():
 
 
 asyncio.run(check())
+
+
+def test_auto_tagging_and_deduplication():
+    hook = gpu.proxy_handler_instance
+    data = {"model": "dgx-spark-local", "metadata": {"tags": ["pre_existing", "priority:P0-Realtime"]}}
+    res = asyncio.run(hook.async_pre_call_hook(SimpleNamespace(metadata={"priority": 100}), None, data, "completion"))
+    assert res["metadata"]["tags"] == ["pre_existing", "priority:P0-Realtime", "alias:dgx-spark-local"]
+    assert res["metadata"]["model_group"] == "dgx-spark-local"
+
+    # Deduplication test on re-run
+    res2 = asyncio.run(hook.async_pre_call_hook(SimpleNamespace(metadata={"priority": 100}), None, res, "completion"))
+    assert res2["metadata"]["tags"] == ["pre_existing", "priority:P0-Realtime", "alias:dgx-spark-local"]
+
+    # Priority tier mapping verification
+    tiers = [
+        (100, "P0-Realtime"),
+        (80, "P1-Interactive"),
+        (60, "P2-Normal"),
+        (40, "P3-Automation"),
+        (20, "P4-Background"),
+        (None, "P2-Normal"),
+    ]
+    for p, expected_tier in tiers:
+        d = {"model": "custom-alias"}
+        meta = {"priority": p} if p is not None else {}
+        r = asyncio.run(hook.async_pre_call_hook(SimpleNamespace(metadata=meta), None, d, "completion"))
+        assert f"priority:{expected_tier}" in r["metadata"]["tags"]
+        assert "alias:custom-alias" in r["metadata"]["tags"]
+
+
+def test_pre_call_rejection_alias_resolution():
+    hook = gpu.proxy_handler_instance
+    reject_data = {"model": "dgx-spark-local", "reject": True, "reject_status": 403, "reject_detail": "Quota exceeded"}
+    try:
+        asyncio.run(hook.async_pre_call_hook(SimpleNamespace(metadata={"priority": 60}), None, reject_data, "completion"))
+    except gpu.HTTPException as exc:
+        assert exc.status_code == 403
+        assert exc.detail == "Quota exceeded"
+        assert reject_data["model"] == "openai/Huihui-Qwen3.8-27B-abliterated-FP8"
+        assert reject_data["metadata"]["model_group"] == "dgx-spark-local"
+    else:
+        raise AssertionError("Expected rejection HTTPException was not raised")
+
+
+test_auto_tagging_and_deduplication()
+test_pre_call_rejection_alias_resolution()
+
+# Exercise the real proxy middleware chain without starting its database lifespan.
+try:
+    from litellm.proxy.proxy_server import app
+except ImportError:
+    app = None
+
+if app is not None:
+    with patch.dict(os.environ, {"GPU_PRIORITY_ENABLED": "true"}):
+        with patch.object(gpu, "version", return_value="unsupported"):
+            try:
+                gpu.install_middleware()
+            except RuntimeError as exc:
+                assert "requires verified LiteLLM" in str(exc)
+            else:
+                raise AssertionError("Unsupported LiteLLM version accepted")
+        with patch.object(app, "middleware_stack", app.build_middleware_stack()):
+            gpu.install_middleware()
+            assert isinstance(app.middleware_stack, gpu.GPUAdmissionMiddleware)
+            for release in ("1.100.0", "1.106.6", "1.108.0"):
+                with patch.object(gpu, "version", return_value=release):
+                    gpu.install_middleware()
+                    installed = app.middleware_stack
+                    assert isinstance(installed, gpu.GPUAdmissionMiddleware)
+                    gpu.install_middleware()
+                    assert app.middleware_stack is installed
 print("GPU priority lifecycle self-check passed")
