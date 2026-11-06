@@ -79,7 +79,7 @@ KV_BATCH_REALISTIC="${KV_BATCH_REALISTIC:-4}"
 # static-override) — a just-stopped model container's CUDA context/page
 # cache release is async, so reading right at launch can undercount free
 # memory or race an in-flight teardown. Cheap (default: settles in ~2s when
-# nothing is in flight, capped at 20s).
+# nothing is in flight, capped at 90s).
 # shellcheck source=./lib-wait-mem-stable.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib-wait-mem-stable.sh"
 wait_for_stable_memory
@@ -169,73 +169,90 @@ NEED_GIB=$(awk -v w="$WEIGHTS_GIB" -v k="$KV_GIB" -v s="$SAFETY_GIB" \
 # (~117.81 GiB) of used RAM, so we leave (MemTotal - ceiling) GiB always
 # free even if /proc/meminfo says more is available. This caps both the
 # total budget AND the free-memory window the gmem calculation sees.
-MEM_TOTAL_KB=$(awk '/^MemTotal:/{print $2}' /proc/meminfo)
-MEM_AVAIL_KB=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)
-MEM_FREE_KB=$(awk '/^MemFree:/{print $2}' /proc/meminfo)
+MEMINFO_FILE="${MEMINFO_FILE:-/proc/meminfo}"  # override only for tests
+compute_gmem() {
+    MEM_TOTAL_KB=$(awk '/^MemTotal:/{print $2}' "$MEMINFO_FILE")
+    MEM_AVAIL_KB=$(awk '/^MemAvailable:/{print $2}' "$MEMINFO_FILE")
+    MEM_FREE_KB=$(awk '/^MemFree:/{print $2}' "$MEMINFO_FILE")
 
-MEM_TOTAL_GIB_RAW=$(awk -v t="$MEM_TOTAL_KB" 'BEGIN{printf "%.2f", t/1048576}')
-MEM_AVAIL_GIB_RAW=$(awk -v a="$MEM_AVAIL_KB" 'BEGIN{printf "%.2f", a/1048576}')
-MEM_FREE_GIB_RAW=$(awk -v f="$MEM_FREE_KB" 'BEGIN{printf "%.2f", f/1048576}')
+    MEM_TOTAL_GIB_RAW=$(awk -v t="$MEM_TOTAL_KB" 'BEGIN{printf "%.2f", t/1048576}')
+    MEM_AVAIL_GIB_RAW=$(awk -v a="$MEM_AVAIL_KB" 'BEGIN{printf "%.2f", a/1048576}')
+    MEM_FREE_GIB_RAW=$(awk -v f="$MEM_FREE_KB" 'BEGIN{printf "%.2f", f/1048576}')
 
-# Reserved headroom = MemTotal - ceiling (clamped to 0).
-HEADROOM_GIB=$(awk -v t="$MEM_TOTAL_GIB_RAW" -v c="$SYSTEM_RAM_CEILING_GIB" \
-    'BEGIN{h=t-c; if(h<0)h=0; printf "%.2f", h}')
+    # Reserved headroom = MemTotal - ceiling (clamped to 0).
+    HEADROOM_GIB=$(awk -v t="$MEM_TOTAL_GIB_RAW" -v c="$SYSTEM_RAM_CEILING_GIB" \
+        'BEGIN{h=t-c; if(h<0)h=0; printf "%.2f", h}')
 
-# Effective MemTotal for the calculation = min(actual MemTotal, ceiling).
-MEM_TOTAL_GIB_CAPPED=$(awk -v t="$MEM_TOTAL_GIB_RAW" -v c="$SYSTEM_RAM_CEILING_GIB" \
-    'BEGIN{m=(t<c?t:c); printf "%.2f", m}')
+    # Effective MemTotal for the calculation = min(actual MemTotal, ceiling).
+    MEM_TOTAL_GIB_CAPPED=$(awk -v t="$MEM_TOTAL_GIB_RAW" -v c="$SYSTEM_RAM_CEILING_GIB" \
+        'BEGIN{m=(t<c?t:c); printf "%.2f", m}')
 
-TOTAL_GIB=$(awk -v t="$MEM_TOTAL_GIB_CAPPED" -v o="$CUDA_OVERHEAD_GIB" \
-    'BEGIN{printf "%.2f", t - o}')
+    TOTAL_GIB=$(awk -v t="$MEM_TOTAL_GIB_CAPPED" -v o="$CUDA_OVERHEAD_GIB" \
+        'BEGIN{printf "%.2f", t - o}')
 
-# Use MemAvailable for the free estimate — the kernel reclaims page cache
-# as vLLM allocates its CUDA pool, so the "could be freed" figure is what
-# the model actually has access to. MemFree alone is too pessimistic after
-# a recent model swap (page cache holds the prior weights).
-#
-# However, vLLM's startup check uses cudaMemGetInfo which sees a snapshot
-# CLOSER to MemFree before reclaim. To bridge that race, GMEM_FREE_BUFFER_GIB
-# (default 5) is subtracted from u_cap so the launcher never asks for more
-# than (MemAvailable - buffer) GiB. Tested fix for the ~1 GiB cudaMemGetInfo
-# vs MemAvailable discrepancy that crashed Nemotron-Super-120B.
-FREE_GIB=$(awk -v a="$MEM_AVAIL_GIB_RAW" -v h="$HEADROOM_GIB" -v o="$CUDA_OVERHEAD_GIB" \
-    'BEGIN{f=a - h - o; if(f<0)f=0; printf "%.2f", f}')
+    # Use MemAvailable for the free estimate — the kernel reclaims page cache
+    # as vLLM allocates its CUDA pool, so the "could be freed" figure is what
+    # the model actually has access to. MemFree alone is too pessimistic after
+    # a recent model swap (page cache holds the prior weights).
+    #
+    # However, vLLM's startup check uses cudaMemGetInfo which sees a snapshot
+    # CLOSER to MemFree before reclaim. To bridge that race, GMEM_FREE_BUFFER_GIB
+    # (default 5) is subtracted from u_cap so the launcher never asks for more
+    # than (MemAvailable - buffer) GiB. Tested fix for the ~1 GiB cudaMemGetInfo
+    # vs MemAvailable discrepancy that crashed Nemotron-Super-120B.
+    FREE_GIB=$(awk -v a="$MEM_AVAIL_GIB_RAW" -v h="$HEADROOM_GIB" -v o="$CUDA_OVERHEAD_GIB" \
+        'BEGIN{f=a - h - o; if(f<0)f=0; printf "%.2f", f}')
 
-# ── Compute utilization ───────────────────────────────────────────────────────
-# Don't fail-fast when need > free: the KV estimate is a worst-case cap, not
-# what vLLM actually pre-allocates. vLLM resizes the KV pool dynamically based
-# on real concurrent batch and observed free memory. So when our estimate
-# exceeds free, fall back to GMEM_MAX (clamped to free) and let vLLM's startup
-# check decide. If even GMEM_MIN doesn't fit, that's a true OOM — exit then.
-GMEM_FREE_BUFFER_GIB="${GMEM_FREE_BUFFER_GIB:-5}"
-GMEM=$(awk -v need="$NEED_GIB" -v free="$FREE_GIB" -v total="$TOTAL_GIB" \
-        -v gmin="$GMEM_MIN" -v gmax="$GMEM_MAX" -v buf="$GMEM_FREE_BUFFER_GIB" 'BEGIN{
-    # Buffer between launcher cap and CUDA-visible free, since MemAvailable
-    # and cudaMemGetInfo can disagree by ~1 GiB right at vLLM startup
-    # (kernel reclaims page cache during cudaMalloc, not before the check).
-    u_cap = (free - buf) / total;
-    if (u_cap < 0) u_cap = 0;
-    if (u_cap < gmin) {
-        printf "ERR cap=%.2f gmin=%.2f free=%.2f", u_cap, gmin, free;
-        exit;
-    }
-    if (need <= free) {
-        u = need / total;
-        if (u < gmin) u = gmin;
-        if (u > gmax) u = gmax;
-        if (u > u_cap) u = u_cap;
-        printf "%.2f|sized", u;
-    } else {
-        u = gmax;
-        if (u > u_cap) u = u_cap;
-        if (u < gmin) u = gmin;
-        printf "%.2f|fallback", u;
-    }
-}')
+    # ── Compute utilization ───────────────────────────────────────────────────────
+    # Don't fail-fast when need > free: the KV estimate is a worst-case cap, not
+    # what vLLM actually pre-allocates. vLLM resizes the KV pool dynamically based
+    # on real concurrent batch and observed free memory. So when our estimate
+    # exceeds free, fall back to GMEM_MAX (clamped to free) and let vLLM's startup
+    # check decide. If even GMEM_MIN doesn't fit, that's a true OOM — exit then.
+    GMEM_FREE_BUFFER_GIB="${GMEM_FREE_BUFFER_GIB:-5}"
+    GMEM=$(awk -v need="$NEED_GIB" -v free="$FREE_GIB" -v total="$TOTAL_GIB" \
+            -v gmin="$GMEM_MIN" -v gmax="$GMEM_MAX" -v buf="$GMEM_FREE_BUFFER_GIB" 'BEGIN{
+        # Buffer between launcher cap and CUDA-visible free, since MemAvailable
+        # and cudaMemGetInfo can disagree by ~1 GiB right at vLLM startup
+        # (kernel reclaims page cache during cudaMalloc, not before the check).
+        u_cap = (free - buf) / total;
+        if (u_cap < 0) u_cap = 0;
+        if (u_cap < gmin) {
+            printf "ERR cap=%.2f gmin=%.2f free=%.2f", u_cap, gmin, free;
+            exit;
+        }
+        if (need <= free) {
+            u = need / total;
+            if (u < gmin) u = gmin;
+            if (u > gmax) u = gmax;
+            if (u > u_cap) u = u_cap;
+            printf "%.2f|sized", u;
+        } else {
+            u = gmax;
+            if (u > u_cap) u = u_cap;
+            if (u < gmin) u = gmin;
+            printf "%.2f|fallback", u;
+        }
+    }')
+}
+compute_gmem
+
+# Teardown of the previous model can leave MemAvailable low for a while after
+# wait_for_stable_memory returned (observed: DFlash2 -> VL swap failed 2s in).
+# Before declaring the GMEM_MIN floor unreachable, poll and re-evaluate.
+GMEM_WAIT_MAX_S="${GMEM_WAIT_MAX_S:-90}"
+GMEM_WAIT_INTERVAL_S="${GMEM_WAIT_INTERVAL_S:-3}"
+gmem_waited=0
+while [[ "$GMEM" == ERR* ]] && [ "$gmem_waited" -lt "$GMEM_WAIT_MAX_S" ]; do
+    echo "[auto-gmem] below GMEM_MIN floor ($GMEM); waiting ${GMEM_WAIT_INTERVAL_S}s for memory to recover (${gmem_waited}/${GMEM_WAIT_MAX_S}s)" >&2
+    sleep "$GMEM_WAIT_INTERVAL_S"
+    gmem_waited=$((gmem_waited + GMEM_WAIT_INTERVAL_S))
+    compute_gmem
+done
 
 case "$GMEM" in
     ERR*)
-        echo "[auto-gmem] FATAL: free VRAM below GMEM_MIN floor — $GMEM"
+        echo "[auto-gmem] FATAL: free VRAM below GMEM_MIN floor after waiting ${gmem_waited}s — $GMEM" >&2
         exit 1 ;;
 esac
 

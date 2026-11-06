@@ -44,18 +44,36 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 143' TERM INT HUP
-floor=${GUARD_FLOOR_GIB:-10}  # opt-in per model; default unchanged
+floor=${GUARD_FLOOR_GIB:-10}  # opt-in per model; default 10 GiB floor
 echo "[memory-guard] Starting $name; watchdog floor $floor GiB available." >&2
 docker run --rm --name "$name" --cidfile "$cidfile" \
     --network "container:${routers[0]}" --device nvidia.com/gpu=all "$@" > >(tee "$root/runtime/$name.log") 2>&1 &
 runner=$!
 (
+    max_strikes=${GUARD_STRIKES:-3}
+    strikes=0
+    floor_kib=$(( floor * 1048576 ))
+    panic_kib=1048576
+
     while kill -0 "$runner" 2>/dev/null; do
         available=$(read_available)
-        if [[ ! "$available" =~ ^[0-9]+$ ]] || (( available < floor * 1048576 )); then
-            echo "[memory-guard] EMERGENCY STOP $name: available=${available:-unknown} KiB, floor=${floor} GiB." >&2
-            # CID may not exist yet during docker create; keep watching until it does.
-            if [[ -s "$cidfile" ]]; then stop_owned; exit 0; fi
+        if [[ ! "$available" =~ ^[0-9]+$ ]] || (( available < floor_kib )); then
+            # Immediate 1-strike hard panic kill if avail < 1048576 (1 GiB)
+            if [[ "$available" =~ ^[0-9]+$ ]] && (( available < panic_kib )); then
+                echo "[memory-guard] EMERGENCY STOP $name: hard panic available=${available} KiB < 1 GiB." >&2
+                if [[ -s "$cidfile" ]]; then stop_owned; exit 0; fi
+            fi
+
+            (( strikes++ )) || true
+            if (( strikes >= max_strikes )); then
+                echo "[memory-guard] EMERGENCY STOP $name: available=${available:-unknown} KiB < floor=${floor} GiB (strike ${strikes}/${max_strikes})." >&2
+                # CID may not exist yet during docker create; keep watching until it does.
+                if [[ -s "$cidfile" ]]; then stop_owned; exit 0; fi
+            else
+                echo "[memory-guard] WARN $name: available=${available:-unknown} KiB < floor=${floor} GiB (strike ${strikes}/${max_strikes})" >&2
+            fi
+        else
+            strikes=0
         fi
         sleep 1
     done

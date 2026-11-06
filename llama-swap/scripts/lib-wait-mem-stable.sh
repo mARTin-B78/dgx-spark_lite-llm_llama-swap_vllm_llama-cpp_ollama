@@ -14,7 +14,7 @@
 # with the last reading rather than hanging indefinitely.
 wait_for_stable_memory() {
     local tolerance_gib="${MEM_STABLE_TOLERANCE_GIB:-0.5}"
-    local max_wait_s="${MEM_STABLE_MAX_WAIT_S:-20}"
+    local max_wait_s="${MEM_STABLE_MAX_WAIT_S:-90}"
     local interval_s="${MEM_STABLE_INTERVAL_S:-2}"
     local elapsed=0
     local prev=""
@@ -40,4 +40,26 @@ wait_for_stable_memory() {
     done
 
     echo "[mem-wait] gave up waiting for stable memory after ${max_wait_s}s — proceeding with last reading (${prev}GiB)"
+}
+
+wait_for_gmem_release() {
+    local min_kib="${1:-}"
+    local max_wait="${2:-${MEM_STABLE_MAX_WAIT_S:-90}}"
+    if [[ -n "$min_kib" && "$min_kib" =~ ^[0-9]+$ ]]; then
+        local elapsed=0
+        local interval="${MEM_STABLE_INTERVAL_S:-2}"
+        while [ "$elapsed" -lt "$max_wait" ]; do
+            local cur_kb
+            cur_kb=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)
+            if [[ "$cur_kb" =~ ^[0-9]+$ ]] && (( cur_kb >= min_kib )); then
+                echo "[mem-wait] MemAvailable reached ${cur_kb} KiB (>= target ${min_kib} KiB)"
+                return 0
+            fi
+            sleep "$interval"
+            elapsed=$((elapsed + interval))
+        done
+        echo "[mem-wait] Timed out waiting for ${min_kib} KiB after ${max_wait}s — proceeding"
+    else
+        wait_for_stable_memory "$@"
+    fi
 }

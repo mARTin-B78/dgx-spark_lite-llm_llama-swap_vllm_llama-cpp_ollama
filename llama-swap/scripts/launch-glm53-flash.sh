@@ -22,8 +22,14 @@ seqs=${GLM53_SEQS:-1}
 models=/home/sparky/LLMs/glm53
 cache=${GLM53_CACHE:-/home/sparky/.cache/glm53-one-spark}
 image=${GLM53_IMAGE:-glm53-one-spark-vllm:tp1-general23}
-# GLM at gmu>0.8 leaves <10 GiB host headroom by design; user-approved 3 GiB watchdog floor (default stays 10).
-export GUARD_FLOOR_GIB=${GLM53_GUARD_FLOOR_GIB:-3}
+
+# Settle prior memory allocations before launching/guarding
+# shellcheck source=./lib-wait-mem-stable.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib-wait-mem-stable.sh"
+wait_for_gmem_release 60000000 30
+
+# GLM at gmu>0.8 leaves <10 GiB host headroom by design; user-approved 2 GiB watchdog floor.
+export GUARD_FLOOR_GIB="${GLM53_GUARD_FLOOR_GIB:-2}"
 exec bash "$(dirname "$0")/guard-large-model.sh" "vllm-glm53-flash-$port" 60 \
   --ipc=host --shm-size 32g --cap-add IPC_LOCK \
   --ulimit memlock=-1 --ulimit stack=67108864 \

@@ -4,6 +4,7 @@
 # 104 GiB model/runtime/startup allowance + 8 GiB system headroom.
 # This is not a CUDA reservation; unrelated Docker launches can still race it.
 set -euo pipefail
+GUARD_FLOOR_GIB=${GUARD_FLOOR_GIB:-2}
 
 check_memory() {
     local available_kib="$1"
