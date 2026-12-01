@@ -1,3 +1,12 @@
+# HANDOFF - 2026-11-30 (new-model benchmarks)
+- Done: Hibana added to live config.yaml + benchmarked: tool-eval 91/100 (run 2026-11-30T20-33-29.694840Z_1e78b8a6), tg 80-93 t/s, pp 1.2-2k t/s. Fable-MTP 91 (…12-27-43…_1c1e2c8f), Huihui-FP8 90 (…13-29-34…_b35cc393), Q4_K_M perf only (tg ~16). All stable, no OOM.
+- Retired: Flash-Next-Q3_K_M (min MemAvailable 4 GiB during eval, aborted) — deleted (weights + launcher + config) on 2026-12-01.
+- Open: Hibana guard HIBANA_GUARD_REQUIRED_GIB=104 is overstated (measured ~80 GiB use) → consider ~88; Fable TC-66/67/69 HTTP 400 = llama.cpp grammar limit; SGLang perf needs --benchy-args "--extra-body return_token_ids=false --tokenizer <dir>"; config comment for Q4_K_M "MTP unproven" is stale (MTP works, accept 0.86).
+- Open: 4B always-on llama-qwen35-4b exited 4 days ago (unconfirmed intentional). Nothing committed; branch feat/glm-5.3-flash 4 commits ahead of origin.
+- Logs: /tmp/claude-1000/bench-*.log; reports runs/2026/11/. Verify: curl -s http://127.0.0.1:28080/v1/models
+
+---
+
 # HANDOFF - 2026-11-06
 
 ## 1. Model Status & Memory Guard Configuration
