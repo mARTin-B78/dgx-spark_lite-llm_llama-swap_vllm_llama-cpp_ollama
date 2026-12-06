@@ -84,6 +84,13 @@ macros:
 #      - Nemotron-3-Nano-Omni-30B-A3B-Reasoning-NVFP4 # solo: gpu_mem 0.80 (102 GB) — NVFP4 Optimized version
 
 models:
+  Qwen4-35B-A3B-FP8:
+    ttl: 0
+    readyTimeout: 1800
+    checkEndpoint: "/health"
+    cmd: bash /app/scripts/launch-qwen4-35b-a3b-fp8.sh ${PORT} ${host}
+    cmdStop: "docker stop -t 30 vllm-qwen4-35b-a3b-fp8-${PORT}"
+
   Qwen3.8-27B-Uncensored-NVFP4-DFlash2:
     cmd: bash /app/scripts/launch-qwen38-uncensored-dflash2.sh ${PORT} ${host}
     cmdStop: docker stop qwen38-uncensored-${PORT}

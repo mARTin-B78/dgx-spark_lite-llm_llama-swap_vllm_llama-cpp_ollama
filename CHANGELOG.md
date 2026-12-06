@@ -9,6 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.0] — 2026-12-06
+
+### Added
+- **Qwen4-35B-A3B-FP8** (stock `vllm/vllm-openai:qwen4`, no patches): launch script
+  `llama-swap/scripts/launch-qwen4-35b-a3b-fp8.sh`, llama-swap entry and LiteLLM entry
+  (`Qwen4-35B-A3B-FP8`). FP8 KV, MTP=1, disk-offloaded Engram table, GMU 0.62, fixed KV pool
+  (6 GB), 4 seqs, default ctx 131072 (up to 262144 via `QWEN4_CTX` in the git-ignored
+  `llama-swap/runtime/qwen4.env`). Sources: vLLM blog and tonyd2wild/Qwen4-35B-A3B-DGX-Spark.
+- Verified: loads in llama-swap and answers through LiteLLM.
+
+### Notes / Known issues
+- Memory: needs about 64 GiB free (guard `QWEN4_REQUIRED_GIB`, floor 2 GiB); weights 56 GiB on
+  local NVMe (the Engram table is read from SSD, about -1.5% decode). GB10 freezes instead of OOM-killing when over-committed.
+- NVFP4 KV is not used: it needs a patched flashinfer (SM121a) and a custom image.
+- Not benchmarked yet: tool-calls (`qwen4` parser) and tok/s are untested.
+
+### Rollback
+- `git revert <release commit>`; remove the `Qwen4-35B-A3B-FP8` entry from
+  `llama-swap/config.yaml` and `LiteLLM/config.yaml`, then reload llama-swap/LiteLLM.
+  Weights stay in `/home/sparky/LLMs/qwen4`.
+
 ## [0.17.0] — 2026-11-03
 
 ### Added
