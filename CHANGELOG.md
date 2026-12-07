@@ -9,6 +9,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.1] — 2026-12-07
+
+### Changed
+- **Qwen4-35B-A3B-FP8 launch tuned**: `--max-num-batched-tokens` 1024 -> 4096, `--moe-backend marlin`
+  with `VLLM_MARLIN_USE_ATOMIC_ADD=0`. One-knob sweep vs the old config (standard perf c1,
+  pp2048/tg128, depth 0/4096/8192):
+  - V1 batched 4096: tg 32.4/32.6/32.9 tok/s (+11..15%), TTFT at depth 8192 5724 -> 3355 ms.
+  - V2 marlin: tg 35.4/35.7/35.6 tok/s (+21..25%).
+  - V3 MTP=2: no clear win. V4 MTP off: -18% tg.
+  - Combined V1+V2: tg ~34 tok/s; TTFT at 32k depth 16.3 -> 10.6 s (c1), 41.8 -> 28.8 s (c4).
+
+### Added
+- **Benchmarks**: tool-eval-bench upgraded 2.7.0 -> 3.2.1.dev2 (rubric v3, 109 scenarios; old
+  88-scenario rows are not comparable; DB schema v5 -> v6, additive). llama-benchy 0.4.1.dev1 unchanged.
+- Qwen4 tool eval: 91/100 (v2.7.0, 88 scenarios, pre-tuning); thinking off 87/100 (-4, ~27% faster
+  median turn); 131072 ctx 91/100; tuned 91/100 (v2.7.0); 93/100 on v3.2.1.dev2 (109 scenarios,
+  Structured Output 8/12, Hard Mode 76/80; failures TC-33, TC-62, TC-89; JSON wrapped in fences in
+  TC-65/66/68/69). Perf on the new tool: tg 34.9/34.3/34.9 tok/s, pp ~3050-3120 tok/s.
+- Run ids (reports under git-ignored `runs/2026/12/`): standard perf adb4bb40 (new tools), tool eval
+  9bab7ad1, tuned tool eval ef007f3e (old tools), sweeps 269ce324 / e63b9091 / 7b981624 / fdba6ed0 / 3c3be2e3.
+
+### Notes / Known issues
+- `runtime/qwen4.env` (git-ignored) sets `QWEN4_GMU`; the committed script default stays 0.62. With
+  other GPU containers up (ComfyUI, TTS) free memory can be short and 0.53 was needed (0.54 failed
+  by 0.09 GiB). The KV pool is a fixed 6 GB, so GMU does not change KV size.
+- Rust frontend ignores `enable_auto_tool_choice` (tool calls still work).
+- `sudo -n` is denied, so the page cache is not dropped before boot.
+
+### Rollback
+- `git revert <this commit>`, then reload the model: unload via
+  `/api/models/unload/Qwen4-35B-A3B-FP8`, then send any chat request.
+
 ## [0.18.0] — 2026-12-06
 
 ### Added

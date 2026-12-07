@@ -28,7 +28,7 @@ wait_for_gmem_release 60000000 30
 export GUARD_FLOOR_GIB="${QWEN4_GUARD_FLOOR_GIB:-2}"
 exec bash "$(dirname "$0")/guard-large-model.sh" "vllm-qwen4-35b-a3b-fp8-$port" "${QWEN4_REQUIRED_GIB:-64}" \
   --ipc=host --shm-size 16g --ulimit memlock=-1 --ulimit stack=67108864 \
-  -e VLLM_USE_RUST_FRONTEND=1 -e HF_HUB_OFFLINE=1 \
+  -e VLLM_USE_RUST_FRONTEND=1 -e HF_HUB_OFFLINE=1 -e VLLM_MARLIN_USE_ATOMIC_ADD=0 \
   -v "$models/Qwen4-35B-A3B-FP8:/models/qwen4:ro" \
   -v "$models/runtime-cache:/root/.cache" \
   "$image" /models/qwen4 \
@@ -37,7 +37,7 @@ exec bash "$(dirname "$0")/guard-large-model.sh" "vllm-qwen4-35b-a3b-fp8-$port" 
   --trust-remote-code --load-format safetensors --dtype bfloat16 \
   --engram-config '{"disk_offload":true}' \
   --max-model-len "$ctx" --gpu-memory-utilization "$gmu" --kv-cache-memory-bytes "$kv_bytes" \
-  --max-num-seqs "$seqs" --max-num-batched-tokens 1024 --disable-flashinfer-autotune \
+  --max-num-seqs "$seqs" --max-num-batched-tokens 4096 --disable-flashinfer-autotune --moe-backend marlin \
   --compilation-config "{\"cudagraph_mode\":\"FULL_DECODE_ONLY\",\"max_decode_cudagraph_capture_requests\":$seqs}" \
   --kv-cache-dtype "$kv_dtype" --attention-config.indexer_kv_dtype fp8 \
   --enable-prefix-caching --enable-auto-tool-choice \
