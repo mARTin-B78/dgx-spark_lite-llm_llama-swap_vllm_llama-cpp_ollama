@@ -44,10 +44,58 @@ ALIAS_TO_BACKEND_MODEL = {
     "claude-code-pool": "anthropic/claude-3-7-sonnet",
     "claude-api-backup": "openrouter/openrouter/free",
     "ocr-background": "openai/baidu/Unlimited-OCR",
+    "local-ocr": "openai/kdl-frontier-parser-nano",
     "tts-background": "openai/tts-1",
     "tts-realtime": "openai/tts-1",
     "Nemotron-3-Nano-4B-FP8": "openai/Qwen3.5-4B-Q4_K_M",
 }
+
+DEFAULT_MODEL_MAX_TOKENS_CAP = {
+    "local-ocr": 4096,
+    "ocr-kdl-frontier-parser-nano": 4096,
+}
+
+
+def _model_max_tokens_caps() -> dict:
+    caps = dict(DEFAULT_MODEL_MAX_TOKENS_CAP)
+    raw = os.getenv("MODEL_MAX_TOKENS_CAP", "")
+    for entry in raw.split(","):
+        entry = entry.strip()
+        if not entry or "=" not in entry:
+            continue
+        name, val_str = entry.split("=", 1)
+        name = name.strip()
+        if not name:
+            continue
+        try:
+            val = int(val_str.strip())
+        except ValueError:
+            logger.warning("Ignoring invalid MODEL_MAX_TOKENS_CAP entry for %s", name)
+            continue
+        if val > 0:
+            caps[name] = val
+    return caps
+
+
+def _clamp_model_max_tokens(data: dict, raw_model: str) -> None:
+    if not isinstance(data, dict) or not raw_model:
+        return
+    caps = _model_max_tokens_caps()
+    cap = caps.get(raw_model)
+    if cap is None:
+        resolved = ALIAS_TO_BACKEND_MODEL.get(raw_model)
+        if resolved:
+            cap = caps.get(resolved)
+    if cap is None:
+        return
+    mt = data.get("max_tokens")
+    mct = data.get("max_completion_tokens")
+    if isinstance(mt, int) and not isinstance(mt, bool) and mt > cap:
+        data["max_tokens"] = cap
+    if isinstance(mct, int) and not isinstance(mct, bool) and mct > cap:
+        data["max_completion_tokens"] = cap
+    if mt is None and mct is None:
+        data["max_tokens"] = cap
 
 
 def priority_tier_name(priority: object) -> str:
@@ -190,6 +238,7 @@ class GPUHook(CustomLogger):
         if raw_model:
             if raw_model in ALIAS_TO_BACKEND_MODEL:
                 metadata["model_group"] = raw_model
+            _clamp_model_max_tokens(data, raw_model)
 
         if data.get("reject"):
             reject_pre_call(data, data.get("reject_status", 400), data.get("reject_detail", "Pre-call rejection"))

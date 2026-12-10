@@ -162,8 +162,53 @@ def test_pre_call_rejection_alias_resolution():
         raise AssertionError("Expected rejection HTTPException was not raised")
 
 
+def test_model_max_tokens_clamping():
+    hook = gpu.proxy_handler_instance
+    key = SimpleNamespace(metadata={"priority": 60})
+
+    # local-ocr with max_tokens=16384 -> clamped to 4096
+    d1 = {"model": "local-ocr", "max_tokens": 16384}
+    r1 = asyncio.run(hook.async_pre_call_hook(key, None, d1, "completion"))
+    assert r1["max_tokens"] == 4096
+    assert r1["metadata"]["model_group"] == "local-ocr"
+
+    # ocr-kdl-frontier-parser-nano with max_completion_tokens=16384 -> clamped to 4096
+    d2 = {"model": "ocr-kdl-frontier-parser-nano", "max_completion_tokens": 16384}
+    r2 = asyncio.run(hook.async_pre_call_hook(key, None, d2, "completion"))
+    assert r2["max_completion_tokens"] == 4096
+    assert "max_tokens" not in r2
+
+    # local-ocr with max_tokens=512 -> stays 512
+    d3 = {"model": "local-ocr", "max_tokens": 512}
+    r3 = asyncio.run(hook.async_pre_call_hook(key, None, d3, "completion"))
+    assert r3["max_tokens"] == 512
+
+    # local-ocr with no max_tokens -> defaults to 4096
+    d4 = {"model": "local-ocr"}
+    r4 = asyncio.run(hook.async_pre_call_hook(key, None, d4, "completion"))
+    assert r4["max_tokens"] == 4096
+
+    # local-ocr with max_tokens=None -> defaults to 4096
+    d4b = {"model": "local-ocr", "max_tokens": None}
+    r4b = asyncio.run(hook.async_pre_call_hook(key, None, d4b, "completion"))
+    assert r4b["max_tokens"] == 4096
+
+    # non-OCR model (default) with max_tokens=16384 -> untouched
+    d5 = {"model": "default", "max_tokens": 16384}
+    r5 = asyncio.run(hook.async_pre_call_hook(key, None, d5, "completion"))
+    assert r5["max_tokens"] == 16384
+
+    # MODEL_MAX_TOKENS_CAP env override -> applies custom cap
+    with patch.dict(os.environ, {"MODEL_MAX_TOKENS_CAP": "local-ocr=2048,custom-small=1024"}):
+        r6 = asyncio.run(hook.async_pre_call_hook(key, None, {"model": "local-ocr", "max_tokens": 4096}, "completion"))
+        assert r6["max_tokens"] == 2048
+        r7 = asyncio.run(hook.async_pre_call_hook(key, None, {"model": "custom-small", "max_tokens": 8192}, "completion"))
+        assert r7["max_tokens"] == 1024
+
+
 test_auto_tagging_and_deduplication()
 test_pre_call_rejection_alias_resolution()
+test_model_max_tokens_clamping()
 
 # Exercise the real proxy middleware chain without starting its database lifespan.
 try:
