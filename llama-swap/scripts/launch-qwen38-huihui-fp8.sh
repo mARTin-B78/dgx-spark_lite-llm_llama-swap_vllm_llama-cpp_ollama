@@ -33,7 +33,7 @@ runpy.run_module("sglang.launch_server", run_name="__main__")
   --quantization fp8 --dtype bfloat16 \
   --attention-backend flashinfer --kv-cache-dtype auto \
   --mem-fraction-static 0.55 --chunked-prefill-size 2048 \
-  --context-length 65536 --max-total-tokens 65536 \
+  --context-length 69632 --max-total-tokens 69632 \
   --mamba-ssm-dtype float32 --mamba-radix-cache-strategy extra_buffer_lazy \
   --max-running-requests 1 --max-mamba-cache-size 8 --cuda-graph-max-bs-decode 1 \
   --speculative-algorithm DFLASH --speculative-draft-model-path /models/dflash2 \

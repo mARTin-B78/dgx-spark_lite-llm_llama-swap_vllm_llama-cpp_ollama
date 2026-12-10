@@ -85,6 +85,7 @@ MOD_DIR="/home/sparky/llama-service/spark-vllm-docker/mods/fix-qwen3.5-hybrid-in
 MODEL_PATH="/home/sparky/LLMs/vllm/Alibaba/Qwen3.5-122B-A10B-hybrid-int4fp8"
 CONTAINER_NAME="vllm-qwen3.5-122b-hybrid-${PORT}"
 
+docker rm -f "${CONTAINER_NAME}" >/dev/null 2>&1 || true  # stale same-name instance (restart race)
 docker run --rm --name "${CONTAINER_NAME}" \
     --runtime nvidia --gpus all --ipc=host --network container:llama-swap \
     -e NVIDIA_DISABLE_FORWARD_COMPATIBILITY=1 \

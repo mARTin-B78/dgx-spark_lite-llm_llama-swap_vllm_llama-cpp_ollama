@@ -270,6 +270,7 @@ GMEM="$GMEM_VAL"
 
 fi   # end if SKIP_ADAPTIVE == 0
 
+docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true  # stale same-name instance (restart race)
 # Common docker args (network, GPU, base mounts/envs).
 DOCKER_BASE=(
     docker run --rm --name "$CONTAINER_NAME"

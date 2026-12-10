@@ -17,7 +17,7 @@ with tempfile.TemporaryDirectory() as directory:
     subprocess.run(["bash", "-n", str(launcher)], check=True)
     args = json.loads(subprocess.check_output(["bash", str(launcher), "8123", "127.0.0.1"], text=True))
     assert args[:2] == ["qwen38-huihui-fp8-8123", "50"]
-    for flag, value in {"--served-model-name": "Huihui-Qwen3.8-27B-abliterated-FP8", "--quantization": "fp8", "--dtype": "bfloat16", "--port": "8123", "--host": "127.0.0.1", "--context-length": "65536", "--max-total-tokens": "65536", "--max-running-requests": "1"}.items():
+    for flag, value in {"--served-model-name": "Huihui-Qwen3.8-27B-abliterated-FP8", "--quantization": "fp8", "--dtype": "bfloat16", "--port": "8123", "--host": "127.0.0.1", "--context-length": "69632", "--max-total-tokens": "69632", "--max-running-requests": "1"}.items():
         assert args[args.index(flag) + 1] == value, flag
     assert any("munekazu/Huihui-Qwen3.8-27B-abliterated-FP8:/models/qwen38:ro" in arg for arg in args)
     assert "sha256:60166a99b6610e2b4b3febbeb6411e4cbc9338e996ab6c80d3339f86a7b5b9c3" in args

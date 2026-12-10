@@ -16,7 +16,7 @@ repo=/home/sparky/Docker/glm-5.3-one-spark
 # Optional local overrides (GLM53_IMAGE/GMU/CTX/SEQS/CACHE...) without a llama-swap restart; runtime/ is not committed.
 override="$(dirname "$0")/../runtime/glm53.env"
 [[ -f $override ]] && . "$override"
-gmu=${GLM53_GMU:-0.76}
+gmu=${GLM53_GMU:-0.70}
 ctx=${GLM53_CTX:-262144}
 seqs=${GLM53_SEQS:-1}
 models=/home/sparky/LLMs/glm53

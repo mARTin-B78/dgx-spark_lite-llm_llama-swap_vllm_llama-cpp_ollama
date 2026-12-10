@@ -44,7 +44,7 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 143' TERM INT HUP
-floor=${GUARD_FLOOR_GIB:-10}  # opt-in per model; default 10 GiB floor
+floor=${GUARD_FLOOR_GIB:-2}  # opt-in per model; default 2 GiB floor
 echo "[memory-guard] Starting $name; watchdog floor $floor GiB available." >&2
 docker run --rm --name "$name" --cidfile "$cidfile" \
     --network "container:${routers[0]}" --device nvidia.com/gpu=all "$@" > >(tee "$root/runtime/$name.log") 2>&1 &

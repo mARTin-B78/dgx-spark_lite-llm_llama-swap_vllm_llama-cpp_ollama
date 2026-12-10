@@ -7,6 +7,29 @@
 
 ---
 
+## Paste a SparkRun recipe into the stack
+
+The existing recipe converter accepts a YAML file or pasted YAML on stdin. Run from this repository's root:
+
+```bash
+scripts/recipe.sh import-sparkrun - --apply <<'RECIPE'
+# Paste the SparkRun YAML here, replacing this comment.
+RECIPE
+```
+
+Omit `--apply` (or use `--dry-run`) to preview the added registrations first. For a file, replace `-` with its path. Use `--as NAME` to choose the API model name. The converter adds the same name to `llama-swap/config.yaml` and `LiteLLM/config.yaml`, keeps unrelated settings/comments, backs up each changed file, and rolls both back on a caught write failure. Existing names with different settings are refused; matching imports make no changes. Alternate paths: `--config PATH` before `import-sparkrun`, and `--litellm-config PATH` after it.
+
+**Saved configurations require activation.** This Compose setup does not enable llama-swap config watching. Once restarting shared inference services is approved, run:
+
+```bash
+docker compose restart llama-swap litellm
+curl -fsS http://127.0.0.1:28080/v1/models
+```
+
+Restarting unloads currently running inference models and interrupts requests. The importer never restarts services, pulls images, downloads weights, or handles credentials. After activation, the first inference request launches the container and downloads uncached Hugging Face weights. `--hf-cache /absolute/host/cache` selects the Docker host's cache directory (default: `~/.cache/huggingface`). The selected container image must support DGX Spark hardware; recipe memory settings remain your responsibility.
+
+Supported: single-node `vllm` recipes with `vllm serve MODEL ...` commands (model immediately after `serve`), or scalar defaults without a command; `llama-cpp` recipes with an explicit `llama-server -hf/--hf-repo` command. Commands become Docker arguments, never shell scripts. JSON command arguments are preserved. Cluster execution, shell operators, hooks/mods/includes, custom mounts, local model paths, environment templates, and embedded credentials are rejected. Unsupported fields fail explicitly instead of being silently ignored. Only import trusted images: containers run with GPU access and a writable HF cache. Backups plus rollback protect ordinary write failures; two files cannot be made crash-atomic across power loss.
+
 ## What is this?
 
 A production-ready Docker Compose stack that lets a single DGX Spark run **multiple large language models** without manual VRAM juggling. `llama-swap` acts as the orchestrator: it spins up the right inference container on demand and evicts it when idle, so 128 GB is never wasted on a model nobody is using.

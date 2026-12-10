@@ -86,6 +86,8 @@ sort_models_by_size() {
         if (model == "Qwen3.6-27B-AEON-Ultimate-Uncensored-DFlash") return 20
         if (model == "Qwen3.6-27B-AEON-Ultimate-Uncensored-Multimodal-NVFP4-MTP") return 20
         if (model == "Qwen3.6-27B-PrismaSCOUT-NVFP4") return 20
+        if (model == "Qwen3.8-27B-Uncensored-Q4_K_M") return 20
+        if (model == "Qwen3.8-27B-TURBO-Fable-Cold-Fusion-MTP") return 20
         if (model == "Nemotron-3-Nano-Omni-30B-A3B-Reasoning-NVFP4") return 30
         if (model == "Qwen3-Omni-30B-A3B-Instruct") return 30
         if (model == "Qwen3-VL-30B-A3B-Instruct-FP8") return 30
@@ -100,6 +102,7 @@ sort_models_by_size() {
         if (model == "Qwen3.5-122B-A10B-heretic-v2-NVFP4") return 60
         if (model == "Qwen3.5-122B-A10B-int4-AutoRound") return 60
         if (model == "Qwen3.5-122B-A10B-NVFP4") return 60
+        if (model ~ /^Qwen3\.8-Flash-Next-Hibana/) return 60
         if (model == "Qwen3-Coder-Next-FP8-Dynamic") return 70
         if (model == "Qwen3-Coder-Next-int4-AutoRound") return 70
         return 999
@@ -964,6 +967,17 @@ run_benchy() {
         )
     fi
 
+    # llama.cpp / Hibana Qwen3.8 candidates: same matched-tokenizer + thinking-off protocol
+    # as the SGLang baseline above, without the SGLang-only return_token_ids=false.
+    case "$model" in
+        Qwen3.8-27B-Uncensored-Q4_K_M|Qwen3.8-27B-TURBO-Fable-Cold-Fusion-MTP)
+            base_args+=(--tokenizer "${QWEN38_TOKENIZER:-/home/sparky/LLMs/qwen38/RadixArk/Qwen3.8-27B-NVFP4}"
+                --extra-body 'chat_template_kwargs={"enable_thinking":false}') ;;
+        Qwen3.8-Flash-Next-Hibana*)
+            base_args+=(--tokenizer "${QWEN38_FLASHNEXT_TOKENIZER:-/home/sparky/LLMs/qwen38/flashnext-hf/models--RadixArk--Qwen3.8-Flash-Next-NVFP4/snapshots/7b719225242aacd3dbd3f9407468c2ee9a9d2594}"
+                --extra-body 'chat_template_kwargs={"enable_thinking":false}') ;;
+    esac
+
     [[ -n "$CONCURRENCY" ]] && base_args+=(--concurrency "$CONCURRENCY")
     [[ "$MODE" == "arena" ]] && base_args+=(--enable-prefix-caching)
 
@@ -1184,6 +1198,9 @@ get_model_ram_budget() {
         Qwen3-VL-30B-A3B-Instruct-FP8)                                echo "0.40-0.65" ;;
         Qwen3.8-27B-Uncensored-NVFP4-DFlash2)                         echo "0.70" ;;
         Qwen3.8-27B-NVFP4-DFlash2)                                    echo "0.58" ;;
+        Qwen3.8-27B-Uncensored-Q4_K_M)                                echo "llama.cpp ~26GiB" ;;
+        Qwen3.8-27B-TURBO-Fable-Cold-Fusion-MTP)                      echo "llama.cpp ~26GiB" ;;
+        Qwen3.8-Flash-Next-Hibana*)                                   echo "hibana ~70GiB" ;;
         Qwen3.5-35B-A3B-FP8)                                          echo "0.55-0.71" ;;
         Qwen3.5-35B-A3B-Uncensored-HauhauCS-Aggressive-Q4_K_M)        echo "llama.cpp" ;;
         Qwen3.5-35B-A3B-Uncensored-HauhauCS-Aggressive-Q4_K_M-GGUF)   echo "llama.cpp" ;;
@@ -1207,6 +1224,10 @@ get_model_ram_budget() {
 get_model_max_len() {
     local model="$1"
     case "$model" in
+        Qwen3.8-27B-Uncensored-Q4_K_M)                                echo  65536 ;;
+        # A tuned to --ctx-size 262144 (q8_0 KV); override with BENCH_MAXLEN_QWEN38_27B_FABLE_MTP
+        Qwen3.8-27B-TURBO-Fable-Cold-Fusion-MTP)                      echo "${BENCH_MAXLEN_QWEN38_27B_FABLE_MTP:-262144}" ;;
+        Qwen3.8-Flash-Next-Hibana*)                                   echo 262144 ;;
         Qwen3.8-27B-Uncensored-NVFP4-DFlash2)                         echo  65536 ;;
         Qwen3.8-27B-NVFP4-DFlash2)                                    echo 262144 ;;
         Qwen3.5-35B-A3B-FP8)                                          echo 131072 ;;

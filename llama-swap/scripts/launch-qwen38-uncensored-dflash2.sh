@@ -16,7 +16,7 @@ exec bash "$(dirname "$0")/guard-large-model.sh" "qwen38-uncensored-$port" 44 \
   --host "$host" --port "$port" \
   --attention-backend flashinfer --kv-cache-dtype fp8_e4m3 \
   --mem-fraction-static 0.70 --chunked-prefill-size 2048 \
-  --context-length 65536 --max-total-tokens 65536 \
+  --context-length 69632 --max-total-tokens 69632 \
   --mamba-ssm-dtype float32 --mamba-radix-cache-strategy extra_buffer_lazy \
   --max-running-requests 1 --max-mamba-cache-size 8 --cuda-graph-max-bs-decode 1 \
   --speculative-algorithm DFLASH --speculative-draft-model-path /models/dflash2 \

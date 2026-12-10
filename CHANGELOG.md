@@ -9,6 +9,60 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.0] — 2026-12-10
+
+### Added
+- **Zonos3 TTS LiteLLM hook** (`LiteLLM/zonos_fmt.py`, `tests/test_zonos_fmt.py`): sanitizes `response_format`
+  (`wav`/`pcm`), strips unsupported `speed`/`instructions`, and translates speaker labels/filenames to Zonos3
+  speaker IDs with TTL-cached `/speakers` lookup and failure backoff; mounted into `litellm` with `ZONOS3_ACCESS_TOKEN`.
+- **Qwen4-35B-A3B-NVFP4-DFlash2** (`llama-swap/scripts/launch-qwen4-35b-a3b-nvfp4-dflash2.sh`,
+  `llama-swap/config.yaml.sample`, `tests/test_qwen4_nvfp4_launcher.py`): digest-pinned third-party vLLM
+  launcher with DFlash2 K=7, disk-offloaded Engram, NVFP4 KV, GMU 0.55, 6 GB KV pool, ctx 131072, 4 seqs.
+- **Qwen3.8-Flash-Next Hibana candidate** (`vllm/hibana-flashnext/compose.yaml`,
+  `llama-swap/scripts/launch-qwen38-hibana.sh`, `docs/QWEN38-FLASHNEXT-HIBANA.md`, `llama-swap/config.yaml.sample`):
+  isolated evaluation Compose stack and guarded llama-swap launcher (`fast`/`exact` profiles, MTP, vision, 262144 ctx).
+- **Qwen3.8 GGUF & benchmark entries** (`llama-swap/config.yaml.sample`, `benchmark-models.sh`,
+  `data/benchmarks.sqlite`): added `Qwen3.8-27B-TURBO-Fable-Cold-Fusion-MTP`, `Qwen3.8-27B-Uncensored-Q4_K_M`,
+  and Hibana/llama.cpp tokenizer and RAM-budget metadata.
+- **Kolibri-1 arm64 Dockerfile** (`vllm/kolibri/Dockerfile`): installs `aleph-alpha-inference==1.0.0` onto
+  multi-arch `vllm/vllm-openai:v0.29.0`.
+- **Documentation & templates**: `docs/LOCAL-MEDIA-ROUTING.md`, `docs/CLAUDE-reference.md`, `.env.sample`, plus
+  unit tests `tests/test_gpu_lease_renewal.py` and `tests/test_recipe_tool.py`.
+
+### Changed
+- **GPU admission lease renewal** (`LiteLLM/gpu_admission.py`, `LiteLLM/gpu_priority_hook.py`, `docker-compose.yml`,
+  `tests/test_gpu_admission.py`): retries transient Redis renewal failures until the lease TTL lapses instead of
+  dropping immediately on one failure; adds `GPU_PRIORITY_LEASE_TTL` (default `120` s) and caps renewal interval at 15 s.
+- **SparkRun recipe importer** (`scripts/recipe_tool.py`, `scripts/recipe.sh`, `README.md`): accepts pasted YAML on
+  stdin (`-`), supports `--dry-run`, registers into both `llama-swap/config.yaml` and `LiteLLM/config.yaml` with
+  backup and rollback, and strictly rejects unsafe mounts, shell operators, and embedded credentials.
+- **Launcher & Compose tuning**:
+  - `guard-large-model.sh` & `tests/test_large_model_guard.py`: default watchdog floor lowered `10` -> `2` GiB
+    (retaining 3-strike debounce and 1 GiB immediate panic kill).
+  - `launch-qwen38-huihui-fp8.sh`, `launch-qwen38-uncensored-dflash2.sh`, `tests/test_qwen38_huihui_fp8.py`:
+    context length and `--max-total-tokens` increased `65536` -> `69632`.
+  - `launch-glm53-flash.sh`: default `GLM53_GMU` lowered `0.76` -> `0.70`.
+  - `launch-qwen4-35b-a3b-fp8.sh`: optional `QWEN4_EXTRA` passthrough for trial flags.
+  - `docker-compose.yml`: `llama.cpp`, `llama-qwen35-4b` (ctx `32768` -> `131072`), and `sglang` set to `restart: "no"`.
+
+### Fixed
+- **Container restart race** (`launch-vllm-auto.sh`, `launch-qwen35-122b.sh`, `launch-qwen35-122b-hybrid.sh`):
+  clean up stale same-name containers (`docker rm -f ... || true`) before `docker run`.
+- **STT alias mapping** (`LiteLLM/gpu_priority_hook.py`): mapped `local-stt` to `parakeet-tdt-0.6b-v3` without
+  erroneous `openai/` prefix.
+- **Compose volume deduplication** (`docker-compose.yml`): removed duplicate `zonos_fmt.py` volume mount on `litellm`.
+
+### Notes / Known issues
+- `Qwen3.8-Flash-Next-Hibana`, `Qwen4-35B-A3B-NVFP4-DFlash2`, `Qwen3.8-27B-TURBO-Fable-Cold-Fusion-MTP`, and
+  `Qwen3.8-27B-Uncensored-Q4_K_M` entries in `llama-swap/config.yaml.sample` are marked untested / benchmark-pending
+  until their images/weights are verified in a dedicated GPU window.
+- Applying `docker-compose.yml` changes requires an explicit approved restart of `litellm` (and `ZONOS3_ACCESS_TOKEN`
+  in `.env` if Zonos3 TTS is active).
+
+### Rollback
+- `git revert <release commit>`, then restart `litellm` and `llama-swap` (`docker compose up -d litellm llama-swap`)
+  after approval.
+
 ## [0.18.1] — 2026-12-07
 
 ### Changed

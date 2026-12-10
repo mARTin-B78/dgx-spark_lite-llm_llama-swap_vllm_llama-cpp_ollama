@@ -91,6 +91,14 @@ models:
     cmd: bash /app/scripts/launch-qwen4-35b-a3b-fp8.sh ${PORT} ${host}
     cmdStop: "docker stop -t 30 vllm-qwen4-35b-a3b-fp8-${PORT}"
 
+# Qwen4-35B-A3B uncensored NVFP4 + DFlash2 K=7 (third-party patched image, digest-pinned). UNTESTED until it passes a request.
+  Qwen4-35B-A3B-NVFP4-DFlash2:
+    ttl: 0
+    readyTimeout: 1800
+    checkEndpoint: "/health"
+    cmd: bash /app/scripts/launch-qwen4-35b-a3b-nvfp4-dflash2.sh ${PORT} ${host}
+    cmdStop: "docker stop -t 30 vllm-qwen4-35b-a3b-nvfp4-dflash2-${PORT}"
+
   Qwen3.8-27B-Uncensored-NVFP4-DFlash2:
     cmd: bash /app/scripts/launch-qwen38-uncensored-dflash2.sh ${PORT} ${host}
     cmdStop: docker stop qwen38-uncensored-${PORT}
@@ -106,6 +114,17 @@ models:
     cmd: >
       bash /app/scripts/launch-qwen38-ssd.sh ${PORT} ${host}
     cmdStop: "docker stop qwen38-ssd-${PORT}"
+
+# Qwen3.8-Flash-Next via Hibana (3-bit experts, MTP, vision). UNTESTED / BENCHMARK-PENDING.
+# Needs the image + weights from vllm/hibana-flashnext/compose.yaml (docs/QWEN38-FLASHNEXT-HIBANA.md).
+# Env: PROFILE=fast|exact, HIBANA_DRAFT_VOCAB=0|131072. Guarded, serialized with other large models.
+  Qwen3.8-Flash-Next-Hibana:
+    ttl: 0
+    readyTimeout: 1800
+    checkEndpoint: "/health"
+    cmd: >
+      bash /app/scripts/launch-qwen38-hibana.sh ${PORT} ${host}
+    cmdStop: "docker stop qwen38-hibana-${PORT}"
 
 # --- Qwen3.8-27B NVFP4 + DFlash2 (DGX Spark / SGLang) ---
 #
@@ -288,6 +307,59 @@ models:
       --chat-template-file /models/ollama/Alibaba/Qwen3.5-35B-A3B-Uncensored-HauhauCS-Aggressive/custom_chat_template-tool-strict.jinja
       --chat-template-kwargs '{"enable_thinking":false}'
     cmdStop: "docker stop llamacpp-qwen-${PORT}"
+
+  # DavidAU Qwen3.8-27B TURBO Fable Cold-Fusion (uncensored, coder), MTP Q5_K_M (21.2 GB) + mmproj-F16.
+  # MTP load is UNPROVEN on this llama.cpp build (a Qwen3.6 MTP GGUF once failed with
+  # 'nextn layout not loadable'). One-flag fallback: drop "--spec-type draft-mtp --spec-draft-n-max 2".
+  # ~26 GiB at 64k ctx, no memory guard. UNTESTED.
+  Qwen3.8-27B-TURBO-Fable-Cold-Fusion-MTP:
+    ttl: 3600
+    readyTimeout: 600
+    checkEndpoint: "/health"
+    cmd: >
+      docker run --rm --name llamacpp-fable-mtp-${PORT}
+      --runtime nvidia --gpus all --ipc host --network container:llama-swap
+      --ulimit memlock=-1 --ulimit stack=67108864
+      --security-opt seccomp=unconfined
+      -e GGML_CUDA_ENABLE_UNIFIED_MEMORY=1
+      -v <LLM_ROOT_PATH>/ollama:/models/ollama
+      ghcr.io/<IMAGE_NAMESPACE>/llama-cpp-spark:latest
+      -m /models/ollama/DavidAU/Qwen3.8-27B-TURBO-Fable-Cold-Fusion-MTP/Qwen3.8-27B-TurboFCFusion-735-882-Here-Uncen-NEO-CODER-MAX-MTP-Q5_K_M.gguf
+      --mmproj /models/ollama/DavidAU/Qwen3.8-27B-TURBO-Fable-Cold-Fusion-MTP/mmproj-F16.gguf
+      --alias Qwen3.8-27B-TURBO-Fable-Cold-Fusion-MTP
+      --port ${PORT} --host ${host}
+      --ctx-size 262144 -ctk q8_0 -ctv q8_0 --n-gpu-layers 99 --parallel 1 --no-mmap -fa on
+      --jinja
+      --temp 0.6 --top-p 0.95 --top-k 20 --min-p 0 --repeat-penalty 1.0
+      --spec-type draft-mtp --spec-draft-n-max 3
+      --chat-template-kwargs '{"enable_thinking":false}'
+    cmdStop: "docker stop llamacpp-fable-mtp-${PORT}"
+
+  # orcarouter Qwen3.8-27B-Uncensored Q4_K_M (16.8 GB) + mmproj. Gated repo; NOT downloaded yet. temp 1.0 per model card.
+  # MTP load is UNPROVEN on this llama.cpp build (a Qwen3.6 MTP GGUF once failed with
+  # 'nextn layout not loadable'). One-flag fallback: drop "--spec-type draft-mtp --spec-draft-n-max 2".
+  # ~26 GiB at 64k ctx, no memory guard. UNTESTED.
+  Qwen3.8-27B-Uncensored-Q4_K_M:
+    ttl: 900
+    readyTimeout: 600
+    checkEndpoint: "/health"
+    cmd: >
+      docker run --rm --name llamacpp-qwen38-27b-unc-${PORT}
+      --runtime nvidia --gpus all --ipc host --network container:llama-swap
+      --ulimit memlock=-1 --ulimit stack=67108864
+      --security-opt seccomp=unconfined
+      -e GGML_CUDA_ENABLE_UNIFIED_MEMORY=1
+      -v <LLM_ROOT_PATH>/ollama:/models/ollama
+      ghcr.io/<IMAGE_NAMESPACE>/llama-cpp-spark:latest
+      -m /models/ollama/orcarouter/Qwen3.8-27B-Uncensored/Qwen3.8-27B-Uncensored-Q4_K_M.gguf
+      --mmproj /models/ollama/orcarouter/Qwen3.8-27B-Uncensored/mmproj-Qwen3.8-27B-Uncensored-f16.gguf
+      --alias Qwen3.8-27B-Uncensored-Q4_K_M
+      --port ${PORT} --host ${host}
+      --ctx-size 65536 --n-gpu-layers 99 --parallel 1 --no-mmap -fa on
+      --jinja
+      --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0 --repeat-penalty 1.0
+      --spec-type draft-mtp --spec-draft-n-max 2
+    cmdStop: "docker stop llamacpp-qwen38-27b-unc-${PORT}"
 
 
 
@@ -548,35 +620,36 @@ models:
 #       --reasoning-parser qwen3
 #     cmdStop: "docker stop vllm-qwen3.5-122b-${PORT}"
 #   # --- DFlash Qwen3.5-27B Uncensored NVFP4 (Speculative Decoding) ---
-  Qwen3.5-27B-Uncensored-DFlash-NVFP4:
-    ttl: 0
-    readyTimeout: 1200
-    checkEndpoint: "/health"
-    cmd: >
-      env
-      MODEL_PATH=/models/vllm/AEON-7/DFlash-Qwen3.5-27B-Uncensored-NVFP4
-      MODEL_HOST_PATH=/models/AEON-7/DFlash-Qwen3.5-27B-Uncensored-NVFP4
-      CONTAINER_NAME=vllm-dflash-27b-${PORT}
-      IMAGE=ghcr.io/aeon-7/vllm-dflash:latest
-      PORT=${PORT} HOST=${host}
-      MAX_MODEL_LEN=65536 MAX_NUM_SEQS=1 KV_DTYPE_BYTES=1
-      GMEM_MIN=0.45 GMEM_MAX=0.85 SAFETY_GIB=4
-      VLLM_SERVE_PREFIX="vllm serve"
-      EXTRA_DOCKER_ARGS='-v <HOME>/.cache/huggingface:/root/.cache/huggingface -v <HOME>/.cache/vllm:/root/.cache/vllm --entrypoint /bin/bash'
-      PRE_LAUNCH_CMD='true'
-      /app/scripts/launch-vllm-auto.sh
-      --served-model-name Qwen3.5-27B-Uncensored-DFlash-NVFP4 qwen35-dflash
-      --max-num-batched-tokens 32768
-      --quantization compressed-tensors
-      --kv-cache-dtype auto
-      --load-format fastsafetensors
-      --enable-chunked-prefill
-      --enable-prefix-caching
-      --trust-remote-code
-      --enable-auto-tool-choice
-      --tool-call-parser qwen3_coder
-      --speculative-config '{"method":"dflash","model":"z-lab/Qwen3.5-27B-DFlash","num_speculative_tokens":15}'
-    cmdStop: "docker stop vllm-dflash-27b-${PORT}"
+# retired 2026-11-24: weights removed
+#   Qwen3.5-27B-Uncensored-DFlash-NVFP4:
+#     ttl: 0
+#     readyTimeout: 1200
+#     checkEndpoint: "/health"
+#     cmd: >
+#       env
+#       MODEL_PATH=/models/vllm/AEON-7/DFlash-Qwen3.5-27B-Uncensored-NVFP4
+#       MODEL_HOST_PATH=/models/AEON-7/DFlash-Qwen3.5-27B-Uncensored-NVFP4
+#       CONTAINER_NAME=vllm-dflash-27b-${PORT}
+#       IMAGE=ghcr.io/aeon-7/vllm-dflash:latest
+#       PORT=${PORT} HOST=${host}
+#       MAX_MODEL_LEN=65536 MAX_NUM_SEQS=1 KV_DTYPE_BYTES=1
+#       GMEM_MIN=0.45 GMEM_MAX=0.85 SAFETY_GIB=4
+#       VLLM_SERVE_PREFIX="vllm serve"
+#       EXTRA_DOCKER_ARGS='-v <HOME>/.cache/huggingface:/root/.cache/huggingface -v <HOME>/.cache/vllm:/root/.cache/vllm --entrypoint /bin/bash'
+#       PRE_LAUNCH_CMD='true'
+#       /app/scripts/launch-vllm-auto.sh
+#       --served-model-name Qwen3.5-27B-Uncensored-DFlash-NVFP4 qwen35-dflash
+#       --max-num-batched-tokens 32768
+#       --quantization compressed-tensors
+#       --kv-cache-dtype auto
+#       --load-format fastsafetensors
+#       --enable-chunked-prefill
+#       --enable-prefix-caching
+#       --trust-remote-code
+#       --enable-auto-tool-choice
+#       --tool-call-parser qwen3_coder
+#       --speculative-config '{"method":"dflash","model":"z-lab/Qwen3.5-27B-DFlash","num_speculative_tokens":15}'
+#     cmdStop: "docker stop vllm-dflash-27b-${PORT}"
 
   # --- Qwen3.6-35B PrismaQuant (4.75bit) ---
 #   Qwen3.6-35B-A3B-PrismaQuant-4.75bit:
@@ -641,34 +714,35 @@ models:
   # Qwen3-Omni 30B BF16 multimodal — weights ~60 GiB, KV ~6 GiB at 32K.
   # Static --gpu-memory-utilization 0.40 (~49 GiB) was below weights → KV ValueError.
   # Switched to launch-vllm-auto.sh: GMEM_MIN=0.60, GMEM_MAX=0.75.
-  Qwen3-Omni-30B-A3B-Instruct:
-    ttl: 0
-    readyTimeout: 600
-    checkEndpoint: "/health"
-    cmd: >
-      env
-      MODEL_PATH=/models/vllm/Alibaba/Qwen3-Omni-30B-A3B-Instruct
-      MODEL_HOST_PATH=/models/Alibaba/Qwen3-Omni-30B-A3B-Instruct
-      CONTAINER_NAME=vllm-qwen3-omni-${PORT}
-      IMAGE=vllm-node:latest
-      PORT=${PORT} HOST=${host}
-      MAX_MODEL_LEN=32768 MAX_NUM_SEQS=10 KV_DTYPE_BYTES=2
-      GMEM_MIN=0.60 GMEM_MAX=0.75 SAFETY_GIB=6
-      EXTRA_DOCKER_ARGS='-v <REPO_CONFIG_PATH>/vllm/build/spark-vllm-docker/mods/fix-qwen3-omni-vit:/mod:ro'
-      PRE_LAUNCH_CMD='bash /mod/run.sh'
-      /app/scripts/launch-vllm-auto.sh
-      --served-model-name Qwen3-Omni-30B-A3B-Instruct
-      --chat-template /models/vllm/Alibaba/Qwen3-Omni-30B-A3B-Instruct/chat_template-tool-strict.jinja
-      --trust-remote-code
-      --limit-mm-per-prompt '{"image": 2, "audio": 2}'
-      --load-format fastsafetensors
-      --enable-prefix-caching
-      --tensor-parallel-size ${tensor_parallel}
-      --enable-auto-tool-choice
-      --tool-call-parser hermes
+# retired 2026-11-24: weights removed
+#   Qwen3-Omni-30B-A3B-Instruct:
+#     ttl: 0
+#     readyTimeout: 600
+#     checkEndpoint: "/health"
+#     cmd: >
+#       env
+#       MODEL_PATH=/models/vllm/Alibaba/Qwen3-Omni-30B-A3B-Instruct
+#       MODEL_HOST_PATH=/models/Alibaba/Qwen3-Omni-30B-A3B-Instruct
+#       CONTAINER_NAME=vllm-qwen3-omni-${PORT}
+#       IMAGE=vllm-node:latest
+#       PORT=${PORT} HOST=${host}
+#       MAX_MODEL_LEN=32768 MAX_NUM_SEQS=10 KV_DTYPE_BYTES=2
+#       GMEM_MIN=0.60 GMEM_MAX=0.75 SAFETY_GIB=6
+#       EXTRA_DOCKER_ARGS='-v <REPO_CONFIG_PATH>/vllm/build/spark-vllm-docker/mods/fix-qwen3-omni-vit:/mod:ro'
+#       PRE_LAUNCH_CMD='bash /mod/run.sh'
+#       /app/scripts/launch-vllm-auto.sh
+#       --served-model-name Qwen3-Omni-30B-A3B-Instruct
+#       --chat-template /models/vllm/Alibaba/Qwen3-Omni-30B-A3B-Instruct/chat_template-tool-strict.jinja
+#       --trust-remote-code
+#       --limit-mm-per-prompt '{"image": 2, "audio": 2}'
+#       --load-format fastsafetensors
+#       --enable-prefix-caching
+#       --tensor-parallel-size ${tensor_parallel}
+#       --enable-auto-tool-choice
+#       --tool-call-parser hermes
      # USE ONLY THIS PARSER FOR OMNI:
      # REMOVE --reasoning-parser qwen3
-    cmdStop: "docker stop vllm-qwen3-omni-${PORT}"
+#     cmdStop: "docker stop vllm-qwen3-omni-${PORT}"
 
 
   # --- is for Coding (Qwen3-Next ~480B-A22B, FP8 Dynamic) ---
@@ -746,7 +820,7 @@ models:
       CONTAINER_NAME=vllm-qwen3-coder-ar-${PORT}
       IMAGE=vllm-node:latest
       PORT=${PORT} HOST=${host}
-      MAX_MODEL_LEN=32768 MAX_NUM_SEQS=10 KV_DTYPE_BYTES=1
+      MAX_MODEL_LEN=65536 MAX_NUM_SEQS=10 KV_DTYPE_BYTES=1
       GMEM_MIN=0.55 GMEM_MAX=0.78 SAFETY_GIB=6 CUDA_OVERHEAD_GIB=11
       EXTRA_DOCKER_ARGS='-e VLLM_ALLOW_LONG_MAX_MODEL_LEN=1 -e VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS=1 -e SAFETENSORS_FAST_GPU=1 -e VLLM_USE_FLASHINFER_MOE_FP8=1 -v <REPO_CONFIG_PATH>/vllm/build/spark-vllm-docker/mods/fix-qwen3-next-autoround:/mod:ro'
       PRE_LAUNCH_CMD='cd /mod && bash run.sh'
@@ -1204,80 +1278,82 @@ models:
   # --- AEON-7 DGX Spark DFlash path ---
   # Same DGX Spark release family as the public AEON quickstart, but tuned
   # slightly lower on gpu-memory-utilization so it clears local startup headroom.
-  Qwen3.6-27B-AEON-Ultimate-Uncensored-DFlash:
-    ttl: 0
-    readyTimeout: 1200
-    checkEndpoint: "/health"
-    cmd: >
-      env
-      MODEL_PATH=/models/vllm/AEON-7/Qwen3.6-27B-AEON-Ultimate-Uncensored-Multimodal-NVFP4-MTP
-      MODEL_HOST_PATH=<LLM_ROOT_PATH>/vllm/AEON-7/Qwen3.6-27B-AEON-Ultimate-Uncensored-Multimodal-NVFP4-MTP
-      CONTAINER_NAME=vllm-aeon-ultimate-${PORT}
-      IMAGE=ghcr.io/aeon-7/aeon-vllm-ultimate:latest
-      PORT=${PORT} HOST=${host}
-      MAX_MODEL_LEN=229376 MAX_NUM_SEQS=16 KV_DTYPE_BYTES=1
-      GMEM_OVERRIDE=0.60 GMEM_MIN=0.60 GMEM_MAX=0.70 SAFETY_GIB=4
-      EXTRA_DOCKER_ARGS='-e NVIDIA_FORWARD_COMPAT=1 -e ENABLE_NVFP4_SM100=0 -e VLLM_USE_FLASHINFER_SAMPLER=1 -e VLLM_NVFP4_GEMM_BACKEND=flashinfer-cutlass'
-      PRE_LAUNCH_CMD='true'
-      /app/scripts/launch-vllm-auto.sh
-      --served-model-name Qwen3.6-27B-AEON-Ultimate-Uncensored-DFlash
-      --chat-template /models/vllm/AEON-7/Qwen3.6-27B-AEON-Ultimate-Uncensored-Multimodal-NVFP4-MTP/chat_template.jinja
-      --default-chat-template-kwargs '{"enable_thinking": false}'
-      --reasoning-parser qwen3
-      --quantization modelopt
-      --kv-cache-dtype fp8_e4m3
-      --mamba-cache-dtype float32
-      --generation-config vllm
-      --attention-backend TRITON_ATTN
-      --max-num-batched-tokens 32768
-      --max-num-seqs 16
-      --gpu-memory-utilization 0.60
-      --enable-prefix-caching
-      --enable-chunked-prefill
-      --speculative-config.method dflash
-      --speculative-config.model /models/vllm/z-lab/Qwen3.5-27B-DFlash
-      --speculative-config.num_speculative_tokens 12
-      --speculative-config.attention_backend TRITON_ATTN
-      --trust-remote-code
-      --reasoning-parser qwen3
-      --enable-auto-tool-choice
-      --tool-call-parser qwen3_coder
-      --mm-encoder-tp-mode data
-      --mm-processor-cache-type shm
-    cmdStop: "docker stop vllm-aeon-ultimate-${PORT}"
+# retired 2026-11-24: weights removed
+#   Qwen3.6-27B-AEON-Ultimate-Uncensored-DFlash:
+#     ttl: 0
+#     readyTimeout: 1200
+#     checkEndpoint: "/health"
+#     cmd: >
+#       env
+#       MODEL_PATH=/models/vllm/AEON-7/Qwen3.6-27B-AEON-Ultimate-Uncensored-Multimodal-NVFP4-MTP
+#       MODEL_HOST_PATH=<LLM_ROOT_PATH>/vllm/AEON-7/Qwen3.6-27B-AEON-Ultimate-Uncensored-Multimodal-NVFP4-MTP
+#       CONTAINER_NAME=vllm-aeon-ultimate-${PORT}
+#       IMAGE=ghcr.io/aeon-7/aeon-vllm-ultimate:latest
+#       PORT=${PORT} HOST=${host}
+#       MAX_MODEL_LEN=229376 MAX_NUM_SEQS=16 KV_DTYPE_BYTES=1
+#       GMEM_OVERRIDE=0.60 GMEM_MIN=0.60 GMEM_MAX=0.70 SAFETY_GIB=4
+#       EXTRA_DOCKER_ARGS='-e NVIDIA_FORWARD_COMPAT=1 -e ENABLE_NVFP4_SM100=0 -e VLLM_USE_FLASHINFER_SAMPLER=1 -e VLLM_NVFP4_GEMM_BACKEND=flashinfer-cutlass'
+#       PRE_LAUNCH_CMD='true'
+#       /app/scripts/launch-vllm-auto.sh
+#       --served-model-name Qwen3.6-27B-AEON-Ultimate-Uncensored-DFlash
+#       --chat-template /models/vllm/AEON-7/Qwen3.6-27B-AEON-Ultimate-Uncensored-Multimodal-NVFP4-MTP/chat_template.jinja
+#       --default-chat-template-kwargs '{"enable_thinking": false}'
+#       --reasoning-parser qwen3
+#       --quantization modelopt
+#       --kv-cache-dtype fp8_e4m3
+#       --mamba-cache-dtype float32
+#       --generation-config vllm
+#       --attention-backend TRITON_ATTN
+#       --max-num-batched-tokens 32768
+#       --max-num-seqs 16
+#       --gpu-memory-utilization 0.60
+#       --enable-prefix-caching
+#       --enable-chunked-prefill
+#       --speculative-config.method dflash
+#       --speculative-config.model /models/vllm/z-lab/Qwen3.5-27B-DFlash
+#       --speculative-config.num_speculative_tokens 12
+#       --speculative-config.attention_backend TRITON_ATTN
+#       --trust-remote-code
+#       --reasoning-parser qwen3
+#       --enable-auto-tool-choice
+#       --tool-call-parser qwen3_coder
+#       --mm-encoder-tp-mode data
+#       --mm-processor-cache-type shm
+#     cmdStop: "docker stop vllm-aeon-ultimate-${PORT}"
 
   # --- AEON-7 Multimodal NVFP4-MTP (special raw vLLM container) ---
   # Raw AEON vLLM container, wired to the local /model and /drafter paths.
-  Qwen3.6-27B-AEON-Ultimate-Uncensored-Multimodal-NVFP4-MTP:
-    ttl: 0
-    readyTimeout: 1200
-    checkEndpoint: "/health"
-    cmd: >
-      docker run --rm --name vllm-aeon-mtp-${PORT}
-      --gpus all --ipc host --network host
-      -e NVIDIA_FORWARD_COMPAT=1
-      -e ENABLE_NVFP4_SM100=0
-      -e VLLM_USE_FLASHINFER_SAMPLER=1
-      -e VLLM_NVFP4_GEMM_BACKEND=flashinfer-cutlass
-      -v <LLM_ROOT_PATH>/vllm/AEON-7/Qwen3.6-27B-AEON-Ultimate-Uncensored-Multimodal-NVFP4-MTP:/model:ro
-      -v <LLM_ROOT_PATH>/vllm/z-lab/Qwen3.5-27B-DFlash:/drafter:ro
-      --entrypoint vllm
-      ghcr.io/aeon-7/aeon-vllm-ultimate:latest
-      serve /model
-      --host 0.0.0.0 --port ${PORT}
-      --served-model-name Qwen3.6-27B-AEON-Ultimate-Uncensored-Multimodal-NVFP4-MTP
-      --quantization modelopt
-      --mamba-cache-dtype float32
-      --reasoning-parser qwen3
-      --tool-call-parser qwen3_coder
-      --enable-auto-tool-choice
-      --limit-mm-per-prompt '{"image":4,"video":2}'
-      --mm-encoder-tp-mode data
-      --max-num-seqs 16
-      --max-num-batched-tokens 16384
-      --gpu-memory-utilization 0.70
-      --enable-chunked-prefill
-      --enable-prefix-caching
-      --trust-remote-code
-      --speculative-config '{"method":"dflash","model":"/drafter","num_speculative_tokens":10}'
-    cmdStop: "docker stop vllm-aeon-mtp-${PORT}"
+# retired 2026-11-24: weights removed
+#   Qwen3.6-27B-AEON-Ultimate-Uncensored-Multimodal-NVFP4-MTP:
+#     ttl: 0
+#     readyTimeout: 1200
+#     checkEndpoint: "/health"
+#     cmd: >
+#       docker run --rm --name vllm-aeon-mtp-${PORT}
+#       --gpus all --ipc host --network host
+#       -e NVIDIA_FORWARD_COMPAT=1
+#       -e ENABLE_NVFP4_SM100=0
+#       -e VLLM_USE_FLASHINFER_SAMPLER=1
+#       -e VLLM_NVFP4_GEMM_BACKEND=flashinfer-cutlass
+#       -v <LLM_ROOT_PATH>/vllm/AEON-7/Qwen3.6-27B-AEON-Ultimate-Uncensored-Multimodal-NVFP4-MTP:/model:ro
+#       -v <LLM_ROOT_PATH>/vllm/z-lab/Qwen3.5-27B-DFlash:/drafter:ro
+#       --entrypoint vllm
+#       ghcr.io/aeon-7/aeon-vllm-ultimate:latest
+#       serve /model
+#       --host 0.0.0.0 --port ${PORT}
+#       --served-model-name Qwen3.6-27B-AEON-Ultimate-Uncensored-Multimodal-NVFP4-MTP
+#       --quantization modelopt
+#       --mamba-cache-dtype float32
+#       --reasoning-parser qwen3
+#       --tool-call-parser qwen3_coder
+#       --enable-auto-tool-choice
+#       --limit-mm-per-prompt '{"image":4,"video":2}'
+#       --mm-encoder-tp-mode data
+#       --max-num-seqs 16
+#       --max-num-batched-tokens 16384
+#       --gpu-memory-utilization 0.70
+#       --enable-chunked-prefill
+#       --enable-prefix-caching
+#       --trust-remote-code
+#       --speculative-config '{"method":"dflash","model":"/drafter","num_speculative_tokens":10}'
+#     cmdStop: "docker stop vllm-aeon-mtp-${PORT}"

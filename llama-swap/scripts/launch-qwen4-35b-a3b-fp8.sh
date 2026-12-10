@@ -19,6 +19,7 @@ seqs=${QWEN4_SEQS:-4}
 kv_bytes=${QWEN4_KV_BYTES:-6000000000}
 kv_dtype=${QWEN4_KV_DTYPE:-fp8}
 mtp=${QWEN4_MTP:-1}
+extra=${QWEN4_EXTRA:-}  # TRIAL ONLY
 models=/home/sparky/LLMs/qwen4
 
 # shellcheck source=./lib-wait-mem-stable.sh
@@ -40,6 +41,6 @@ exec bash "$(dirname "$0")/guard-large-model.sh" "vllm-qwen4-35b-a3b-fp8-$port" 
   --max-num-seqs "$seqs" --max-num-batched-tokens 4096 --disable-flashinfer-autotune --moe-backend marlin \
   --compilation-config "{\"cudagraph_mode\":\"FULL_DECODE_ONLY\",\"max_decode_cudagraph_capture_requests\":$seqs}" \
   --kv-cache-dtype "$kv_dtype" --attention-config.indexer_kv_dtype fp8 \
-  --enable-prefix-caching --enable-auto-tool-choice \
+  --enable-prefix-caching --enable-auto-tool-choice $extra \
   --tool-call-parser qwen4 --reasoning-parser qwen4 \
   --speculative-config "{\"method\":\"mtp\",\"num_speculative_tokens\":$mtp,\"index_share_for_mtp_iteration\":true}"

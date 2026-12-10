@@ -48,6 +48,7 @@ AVAIL_GIB=$(awk -v k="${MEM_AVAIL_KB:-0}" 'BEGIN{printf "%.1f", k/1048576}')
 echo "[122B auto-gmem] MemAvailable=${AVAIL_GIB} GiB → gpu_memory_utilization=${GMEM}"
 
 # ── Launch ────────────────────────────────────────────────────────────────────
+docker rm -f "vllm-qwen3.5-122b-${PORT}" >/dev/null 2>&1 || true  # stale same-name instance (restart race)
 exec docker run --rm --name "vllm-qwen3.5-122b-${PORT}" \
     --runtime nvidia --gpus all --ipc=host --network container:llama-swap \
     -e NVIDIA_DISABLE_FORWARD_COMPATIBILITY=1 \

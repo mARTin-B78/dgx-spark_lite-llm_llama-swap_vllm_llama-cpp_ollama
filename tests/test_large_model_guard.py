@@ -23,7 +23,7 @@ import os,pathlib
 p=pathlib.Path(os.environ['MOCK_ROOT'])/'reads'
 n=int(p.read_text()) if p.exists() else 0
 p.write_text(str(n+1))
-print(120*1048576 if os.environ.get('CASE')=='pass' or (os.environ.get('CASE')=='watchdog' and n<3) else 5*1048576)
+print(120*1048576 if os.environ.get('CASE')=='pass' or (os.environ.get('CASE')=='watchdog' and n<3) else 1536*1024)
 ''')
         self.mock('docker', '''#!/usr/bin/env python3
 import os,pathlib,sys,time,signal

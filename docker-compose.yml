@@ -77,7 +77,7 @@ services:
     image: ${REGISTRY:-ghcr.io}/${IMAGE_NAMESPACE:-${GH_USER}}/llama-cpp-spark:latest
     
     container_name: llama.cpp
-    restart: unless-stopped
+    restart: "no"
     ipc: host                          # Required for shared memory with GPU driver
     security_opt:
       - seccomp:unconfined             # Allows low-level CUDA calls
@@ -137,7 +137,7 @@ services:
     container_name: llama-qwen35-4b
     # Opt-in only: this persistent local model must never start with the stack.
     # Auto-recovers after earlyoom kills (restart: unless-stopped).
-    restart: unless-stopped
+    restart: "no"
     profiles: ["always-on-qwen"]
     ipc: host
     security_opt:
@@ -169,7 +169,7 @@ services:
       - --n-gpu-layers
       - "99"
       - --ctx-size
-      - "32768"
+      - "131072"
       - --jinja
       - --chat-template-kwargs
       - '{"enable_thinking":false}'
@@ -345,6 +345,7 @@ services:
       - REDIS_HOST=litellm-redis
       - REDIS_PORT=6379
       - GPU_PRIORITY_ENABLED=${GPU_PRIORITY_ENABLED:-true}
+      - GPU_PRIORITY_LEASE_TTL=${GPU_PRIORITY_LEASE_TTL:-120}  # seconds a GPU lease survives without a successful renewal
       - GPU_PRIORITY_ENDPOINTS=llama-swap:8080,llama-qwen35-4b:19001,ollama:11434,192.168.178.8:19001,192.168.178.8:19002,192.168.178.8:8020,192.168.178.8:8021,192.168.178.8:8022,192.168.178.8:8023,192.168.178.8:8090,192.168.178.8:8098
       - LITELLM_WORKER_STARTUP_HOOKS=gpu_priority_hook:install_middleware
       - LITELLM_UI_USERNAME=${LITELLM_UI_USERNAME}  # Admin username, sourced from ignored .env
@@ -361,6 +362,7 @@ services:
       - HEADROOM_PROXY_TOKEN=${HEADROOM_PROXY_TOKEN:-}
       - HEADROOM_EXTERNAL_MODELS=${HEADROOM_EXTERNAL_MODELS:-}
       - LITELLM_CUSTOM_PROVIDER=anthropic_header_strip.proxy_handler_instance
+      - ZONOS3_ACCESS_TOKEN=${ZONOS3_ACCESS_TOKEN:-}
     volumes:
       - ${REPO_CONFIG_PATH}/LiteLLM/config.yaml:/app/config.yaml
       - ${REPO_CONFIG_PATH}/LiteLLM/router.json:/app/router.json:ro
@@ -371,6 +373,7 @@ services:
       - ${REPO_CONFIG_PATH}/LiteLLM/priority_hook.py:/app/priority_hook.py:ro
       - ${REPO_CONFIG_PATH}/LiteLLM/gpu_priority_hook.py:/app/gpu_priority_hook.py:ro
       - ${REPO_CONFIG_PATH}/LiteLLM/gpu_admission.py:/app/gpu_admission.py:ro
+      - ${REPO_CONFIG_PATH}/LiteLLM/zonos_fmt.py:/app/zonos_fmt.py:ro
       - ${REPO_CONFIG_PATH}/LiteLLM/pin:/app/pin:ro
       - ${REPO_CONFIG_PATH}/LiteLLM/logging.yaml:/app/logging.yaml:ro
     command:
@@ -431,7 +434,7 @@ services:
     image: scitrera/dgx-spark-sglang:0.5.9-t5
     container_name: sglang
     # Manual only: excluded from ordinary stack deployments.
-    restart: unless-stopped
+    restart: "no"
     profiles: ["manual-models"]
     ipc: host
     security_opt:

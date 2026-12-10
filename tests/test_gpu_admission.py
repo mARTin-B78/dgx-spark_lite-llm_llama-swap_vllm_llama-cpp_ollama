@@ -161,7 +161,7 @@ async def main():
         saved = gate.redis
         gate.redis = BrokenRedis()
         try:
-            await asyncio.wait_for(lease.lost.wait(), .5)
+            await asyncio.wait_for(lease.lost.wait(), 1.5)  # lost only once the TTL (.6s) lapses
         finally:
             gate.redis = saved
         await lease.release()

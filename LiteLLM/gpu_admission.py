@@ -1,11 +1,15 @@
 """One shared GPU slot (plus an optional P0-only slot) with Redis priority/FIFO admission and expiring leases."""
 import asyncio
+import logging
 import math
 import uuid
 
 
+logger = logging.getLogger("gpu_admission")
+
+
 class AdmissionError(RuntimeError):
-    pass
+    reason = "error"  # exception class name only: never message text (may hold endpoints/credentials)
 
 
 class AdmissionQueueFull(AdmissionError):
@@ -94,6 +98,7 @@ class GPUAdmission:
         self.wait_timeout = wait_timeout
         self.lease_ms = max(1, math.ceil(lease_ttl * 1000))
         self.poll_interval = poll_interval
+        self.renew_interval = min(self.lease_ms / 3000, 15.0)
 
     async def _call(self, operation, ticket, *args):
         try:
@@ -103,8 +108,10 @@ class GPUAdmission:
                 timeout=min(5.0, self.lease_ms / 3000))
         except asyncio.CancelledError:
             raise
-        except Exception:
-            raise AdmissionError("GPU admission storage unavailable") from None
+        except Exception as exc:
+            err = AdmissionError("GPU admission storage unavailable")
+            err.reason = "timed out" if isinstance(exc, asyncio.TimeoutError) else "exception " + type(exc).__name__
+            raise err from None
 
     async def acquire(self, priority):
         if type(priority) is not int or not 0 <= priority <= 100:
@@ -146,14 +153,30 @@ class GPULease:
         self._heartbeat = asyncio.create_task(self._keep_alive())
 
     async def _keep_alive(self):
-        try:
-            while True:
-                await asyncio.sleep(self.gate.lease_ms / 3000)
-                if await self.gate._call('renew', self.ticket, self.gate.lease_ms) != 1:
-                    self.lost.set()
-                    return
-        except AdmissionError:
-            self.lost.set()
+        # A failed/timed-out renewal is retried; the lease is lost only when rejected by
+        # Redis (not the owner any more) or when no renewal succeeded within the TTL.
+        loop = asyncio.get_running_loop()
+        ttl = self.gate.lease_ms / 1000
+        deadline = loop.time() + ttl
+        delay = self.gate.renew_interval
+        while True:
+            await asyncio.sleep(delay)
+            sent = loop.time()
+            try:
+                result = await self.gate._call('renew', self.ticket, self.gate.lease_ms)
+                reason = "rejected (lease no longer owned)"
+            except AdmissionError as exc:
+                result, reason = None, exc.reason
+            if result == 1:
+                deadline, delay = sent + ttl, self.gate.renew_interval
+                continue
+            left = deadline - loop.time()
+            if result == 0 or left <= 0:
+                logger.warning("GPU lease renewal failed, lease lost: %s", reason)
+                self.lost.set()
+                return
+            logger.warning("GPU lease renewal failed: %s; retrying (%.1fs of lease left)", reason, left)
+            delay = min(self.gate.renew_interval, 2.0)
 
     async def release(self):
         if self._released:

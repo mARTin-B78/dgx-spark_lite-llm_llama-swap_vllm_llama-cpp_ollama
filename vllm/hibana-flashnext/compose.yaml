@@ -1,0 +1,65 @@
+# Isolated evaluation backend; existing llama-swap target remains unchanged.
+name: workbench-hibana-flashnext
+x-image: &image
+  image: workbench/hibana-flashnext:f78aa363-d474b74d
+  build:
+    context: https://github.com/prestonlogan/Qwen3.8-Flash-Next-Single-DGX-Spark-Ultrafast.git#f78aa363d05a5dd351d932024822064b079ceffc
+    args:
+      HIBANA_COMMIT: d474b74d5a892b2cd1cc8fc50cb17946e2a539bb
+x-paths: &paths
+  HIBANA_HF_CACHE: /hf
+  HIBANA_RESULTS: /data
+services:
+  download:
+    <<: *image
+    entrypoint: [python, -c]
+    command:
+      - |
+        from hibana.launch import preflight
+        from hibana.launch.settings import resolve
+        # The 3-bit copies are fetched for every profile; resolve with "fast" (as upstream does).
+        settings = resolve("flashnext", "fast")
+        preflight.ensure_snapshots(settings)
+        if preflight.ensure_w3(settings) is None:
+            raise SystemExit("Missing calibrated 3-bit weights")
+    environment:
+      <<: *paths
+      HIBANA_PROPOSER: mtp
+    volumes:
+      - ${HIBANA_HF_CACHE:-/home/sparky/LLMs/qwen38/flashnext-hf}:/hf
+      - ${HIBANA_DATA_DIR:-/home/sparky/LLMs/vllm/Alibaba/Qwen3.8-Flash-Next/hibana-data}:/data
+  hibana:
+    <<: *image
+    entrypoint: [hibana, serve, flashnext]
+    # PROFILE: fast (default) or exact (lossless, ~half speed); upstream passes --$PROFILE.
+    command: ["--${PROFILE:-fast}", --no-fetch, --host, "127.0.0.1", --port, "18888", --context-length, "262144", --proposer, mtp]
+    depends_on:
+      download:
+        condition: service_completed_successfully
+    gpus: all
+    network_mode: host
+    ipc: host
+    init: true
+    restart: "no"
+    stop_grace_period: 60s
+    ulimits:
+      memlock: -1
+      stack: 67108864
+    environment:
+      <<: *paths
+      HF_HUB_OFFLINE: "1"
+      HIBANA_SSD: "0"
+      HIBANA_HOST_FLOOR_GIB: "12"
+      HIBANA_VISION: "1"
+      # Full vocabulary preserves draft acceptance for German and other languages.
+      HIBANA_DRAFT_VOCAB: ${HIBANA_DRAFT_VOCAB:-0}
+    volumes:
+      - ${HIBANA_HF_CACHE:-/home/sparky/LLMs/qwen38/flashnext-hf}:/hf:ro
+      - ${HIBANA_DATA_DIR:-/home/sparky/LLMs/vllm/Alibaba/Qwen3.8-Flash-Next/hibana-data}:/data
+      - ${HIBANA_KERNEL_CACHE:-/home/sparky/LLMs/vllm/Alibaba/Qwen3.8-Flash-Next/hibana-kernels}:/root/.cache
+    healthcheck:
+      test: [CMD, curl, -fs, http://127.0.0.1:18888/health]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30m

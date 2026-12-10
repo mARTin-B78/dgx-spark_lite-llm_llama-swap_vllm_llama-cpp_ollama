@@ -32,7 +32,7 @@ ALIAS_TO_BACKEND_MODEL = {
     "local-long-context": "openai/Nemotron-3-Super-120B-A12B-NVFP4",
     "Qwen3.5-4B-Q4_K_M-always-on": "openai/Qwen3.5-4B-Q4_K_M",
     "auto_router1": "openai/Qwen3.5-4B-Q4_K_M",
-    "local-stt": "openai/parakeet-tdt-0.6b-v3",
+    "local-stt": "parakeet-tdt-0.6b-v3",
     "local-tts-Qwen3-VoiceDesign": "openai/Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign",
     "local-tts-Qwen3-VoiceClone": "openai/Qwen/Qwen3-TTS-12Hz-1.7B-Base",
     "local-tts-Qwen3-Customvoice": "openai/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
@@ -113,6 +113,7 @@ def admission():
         client = Redis(host=os.getenv("REDIS_HOST", "redis"), port=int(os.getenv("REDIS_PORT", "6379")), password=os.getenv("REDIS_PASSWORD") or None, socket_connect_timeout=2, socket_timeout=2)
         _gate = GPUAdmission(
             client,
+            lease_ttl=float(os.getenv("GPU_PRIORITY_LEASE_TTL", "120")),
             reserved_p0_waiters=int(os.getenv("GPU_PRIORITY_P0_RESERVED_WAITERS", "1")),
             p0_execution_slots=int(os.getenv("GPU_PRIORITY_P0_EXECUTION_SLOTS", "1")))
     return _gate
